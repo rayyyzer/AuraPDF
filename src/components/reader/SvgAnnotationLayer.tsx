@@ -412,8 +412,8 @@ export function SvgAnnotationLayer({
         color: detail.color || "#F6D860",
       })
     }
-    window.addEventListener("aura:open-note-editor", onOpenNote)
-    return () => window.removeEventListener("aura:open-note-editor", onOpenNote)
+    window.addEventListener("vela:open-note-editor", onOpenNote)
+    return () => window.removeEventListener("vela:open-note-editor", onOpenNote)
   }, [docId, page])
 
   const getPdfCoords = (event: React.PointerEvent) => {

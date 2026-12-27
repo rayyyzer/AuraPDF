@@ -495,7 +495,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "aurapdf_organize_{tag}_{}_{nanos}",
+            "velapdf_organize_{tag}_{}_{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("create temp test dir");

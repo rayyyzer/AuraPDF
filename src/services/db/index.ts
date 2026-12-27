@@ -54,7 +54,7 @@ function getDb(): Promise<Database | null> {
       const customUrl = await invoke<string | null>("get_db_url").catch(
         () => null,
       )
-      const db = await Database.load(customUrl || "sqlite:aurapdf.db")
+      const db = await Database.load(customUrl || "sqlite:velapdf.db")
       try {
         await db.execute("PRAGMA journal_mode = WAL;")
         await db.execute("PRAGMA synchronous = NORMAL;")
@@ -327,15 +327,19 @@ interface MockStorageState {
 
 function getMockState(): MockStorageState {
   try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem("aura:mock_storage") : null
+    const raw =
+      typeof localStorage !== "undefined"
+        ? localStorage.getItem("vela:mock_storage") ??
+          localStorage.getItem("aura:mock_storage")
+        : null
     if (raw) return JSON.parse(raw)
   } catch {}
   return {
     docs: [
       {
         id: "mock-sample-1",
-        name: "Welcome to AuraPDF.pdf",
-        path: "mock://welcome-to-aurapdf.pdf",
+        name: "Welcome to Vela PDF.pdf",
+        path: "mock://welcome-to-vela-pdf.pdf",
         pages: 5,
         size: "245 KB",
         lastOpened: new Date().toISOString(),
@@ -344,7 +348,7 @@ function getMockState(): MockStorageState {
         folder: "Guides",
         folderId: "f-1",
         color: "#8E86D8",
-        excerpt: "Welcome to AuraPDF — High Performance Native PDF Reader & Library Manager.",
+        excerpt: "Welcome to Vela PDF — High Performance Native PDF Reader & Library Manager.",
         tags: ["guide", "featured"],
         inLibrary: true,
       },
@@ -378,7 +382,7 @@ function getMockState(): MockStorageState {
 function saveMockState(state: MockStorageState) {
   try {
     if (typeof localStorage !== "undefined") {
-      localStorage.setItem("aura:mock_storage", JSON.stringify(state))
+      localStorage.setItem("vela:mock_storage", JSON.stringify(state))
     }
   } catch {}
 }
@@ -926,7 +930,7 @@ export const db = {
   },
 
   /**
-   * Remaps persisted AuraPDF annotations when pages in a document are deleted or reordered
+   * Remaps persisted Vela PDF annotations when pages in a document are deleted or reordered
    * during an in-place Page Organizer save. Removed pages have their annotations deleted;
    * kept pages update to their new 1-based page number atomically.
    */

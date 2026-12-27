@@ -29,7 +29,9 @@ interface Props {
 
 function loadRecentSearches(): string[] {
   try {
-    const raw = localStorage.getItem("aura:recentSearches")
+    const raw =
+      localStorage.getItem("vela:recentSearches") ??
+      localStorage.getItem("aura:recentSearches")
     if (!raw) return []
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed)
@@ -48,7 +50,7 @@ function saveRecentSearch(q: string): string[] {
   )
   const next = [trimmed, ...existing].slice(0, 6)
   try {
-    localStorage.setItem("aura:recentSearches", JSON.stringify(next))
+    localStorage.setItem("vela:recentSearches", JSON.stringify(next))
   } catch {}
   return next
 }
@@ -200,6 +202,7 @@ export default function SearchView({
                     type="button"
                     onClick={() => {
                       try {
+                        localStorage.removeItem("vela:recentSearches")
                         localStorage.removeItem("aura:recentSearches")
                       } catch {}
                       setRecentSearches([])

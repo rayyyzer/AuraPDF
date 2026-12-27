@@ -28,7 +28,7 @@ import SearchView from "./components/library/SearchView"
 import FolderDialog from "./components/library/FolderDialog"
 
 const Settings = lazy(() => import("./components/settings/Settings"))
-import AuraLogo from "./components/AuraLogo"
+import VelaLogo from "./components/VelaLogo"
 import { isTauriContext } from "./services/tauri"
 import { useLaunchHandler } from "./hooks/useLaunchHandler"
 import { NativePdfEngine } from "./services/pdf/engine"
@@ -424,7 +424,7 @@ export default function App() {
               const next = !isFs
               await win.setFullscreen(next)
               window.dispatchEvent(
-                new CustomEvent("aura:fullscreen-change", { detail: next }),
+                new CustomEvent("vela:fullscreen-change", { detail: next }),
               )
             })
             .catch((err) => {
@@ -436,7 +436,7 @@ export default function App() {
               .requestFullscreen()
               .then(() => {
                 window.dispatchEvent(
-                  new CustomEvent("aura:fullscreen-change", { detail: true }),
+                  new CustomEvent("vela:fullscreen-change", { detail: true }),
                 )
               })
               .catch(() => {})
@@ -445,7 +445,7 @@ export default function App() {
               .exitFullscreen()
               .then(() => {
                 window.dispatchEvent(
-                  new CustomEvent("aura:fullscreen-change", { detail: false }),
+                  new CustomEvent("vela:fullscreen-change", { detail: false }),
                 )
               })
               .catch(() => {})
@@ -938,12 +938,12 @@ export default function App() {
       <div className="h-screen w-full bg-background text-foreground flex flex-col items-center justify-center select-none">
         <div className="flex flex-col items-center gap-4 fade-in">
           <div className="relative flex items-center justify-center">
-            <AuraLogo size={52} />
+            <VelaLogo size={52} />
             <div className="absolute -inset-2 rounded-3xl bg-primary/20 blur-md -z-10 animate-pulse" />
           </div>
           <div className="flex flex-col items-center gap-1 text-center">
             <div className="text-[15px] font-semibold tracking-tight text-foreground font-sans flex items-baseline gap-1">
-              <span className="font-serif italic font-medium">Aura</span>
+              <span className="font-serif italic font-medium">Vela</span>
               <span>PDF</span>
             </div>
             <div className="text-[12px] text-muted-foreground flex items-center gap-2">
@@ -1021,14 +1021,11 @@ export default function App() {
             {!collapsed && (
               <>
                 <div className="w-10 h-10 flex items-center justify-center shrink-0">
-                  <AuraLogo size={36} />
+                  <VelaLogo size={36} />
                 </div>
-                <span className="ml-2 text-[16px] tracking-tight whitespace-nowrap fade-in flex items-baseline gap-0.5">
+                <span className="ml-2 text-[17px] tracking-tight whitespace-nowrap fade-in flex items-baseline">
                   <span className="font-serif italic text-foreground font-medium">
-                    Aura
-                  </span>
-                  <span className="font-semibold text-foreground tracking-normal">
-                    PDF
+                    Vela
                   </span>
                 </span>
                 <button
@@ -1043,7 +1040,7 @@ export default function App() {
             )}
             {collapsed && (
               <div className="w-10 h-10 flex items-center justify-center rounded-lg">
-                <AuraLogo size={32} />
+                <VelaLogo size={32} />
               </div>
             )}
           </div>

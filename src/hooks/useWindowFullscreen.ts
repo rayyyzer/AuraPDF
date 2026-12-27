@@ -62,7 +62,7 @@ export function useWindowFullscreen() {
         void reconcile()
       }
     }
-    window.addEventListener("aura:fullscreen-change", onCustomFullscreen)
+    window.addEventListener("vela:fullscreen-change", onCustomFullscreen)
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.key === "Escape" || e.key === "F11") {
@@ -81,7 +81,7 @@ export function useWindowFullscreen() {
       unlistenResize?.()
       unlistenFocus?.()
       document.removeEventListener("fullscreenchange", reconcile)
-      window.removeEventListener("aura:fullscreen-change", onCustomFullscreen)
+      window.removeEventListener("vela:fullscreen-change", onCustomFullscreen)
       window.removeEventListener("keyup", onKeyUp)
       if (rafRef.current != null) {
         window.cancelAnimationFrame(rafRef.current)
@@ -98,19 +98,19 @@ export function useWindowFullscreen() {
           await win.setFullscreen(next)
           setIsFullscreen(next)
           window.dispatchEvent(
-            new CustomEvent("aura:fullscreen-change", { detail: next }),
+            new CustomEvent("vela:fullscreen-change", { detail: next }),
           )
         } else if (next) {
           await document.documentElement.requestFullscreen()
           setIsFullscreen(true)
           window.dispatchEvent(
-            new CustomEvent("aura:fullscreen-change", { detail: true }),
+            new CustomEvent("vela:fullscreen-change", { detail: true }),
           )
         } else if (document.fullscreenElement) {
           await document.exitFullscreen()
           setIsFullscreen(false)
           window.dispatchEvent(
-            new CustomEvent("aura:fullscreen-change", { detail: false }),
+            new CustomEvent("vela:fullscreen-change", { detail: false }),
           )
         }
       } catch (err) {
@@ -132,7 +132,7 @@ export function useWindowFullscreen() {
         await win.setFullscreen(next)
         setIsFullscreen(next)
         window.dispatchEvent(
-          new CustomEvent("aura:fullscreen-change", { detail: next }),
+          new CustomEvent("vela:fullscreen-change", { detail: next }),
         )
         return
       }

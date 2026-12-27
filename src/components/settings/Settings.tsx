@@ -20,7 +20,7 @@ import { COLOR_THEMES, isDarkMode } from "../../theme"
 import { useAppStore } from "../../stores/useAppStore"
 import { useShallow } from "zustand/react/shallow"
 import { formatFileSize, parseSizeToBytes } from "../../utils/documentMetadata"
-import AuraLogo from "../AuraLogo"
+import VelaLogo from "../VelaLogo"
 import {
   isTauriContext,
   openWindowsDefaultAppsSettings,
@@ -598,7 +598,7 @@ function GeneralSection({
         {isTauriContext() && (
           <SettingRow
             label="Default PDF viewer"
-            description="Select AuraPDF as your default PDF reader in Windows Settings"
+            description="Select Vela PDF as your default PDF reader in Windows Settings"
           >
             <button
               type="button"
@@ -846,7 +846,7 @@ function AboutSection({
 }) {
   const [copiedDiag, setCopiedDiag] = useState(false)
   const [libraryPath, setLibraryPath] = useState<string>(() =>
-    isTauriContext() ? "sqlite:aurapdf.db" : "Browser local storage",
+    isTauriContext() ? "sqlite:velapdf.db" : "Browser local storage",
   )
   const documents = useAppStore((state) => state.documents)
   const libraryDocs = documents.filter((d) => d.inLibrary !== false)
@@ -862,10 +862,10 @@ function AboutSection({
       try {
         const { appDataDir, join } = await import("@tauri-apps/api/path")
         const dir = await appDataDir()
-        const fullPath = await join(dir, "aurapdf.db")
+        const fullPath = await join(dir, "velapdf.db")
         if (!cancelled) setLibraryPath(fullPath)
       } catch {
-        if (!cancelled) setLibraryPath("sqlite:aurapdf.db")
+        if (!cancelled) setLibraryPath("sqlite:velapdf.db")
       }
     })()
     return () => {
@@ -875,7 +875,7 @@ function AboutSection({
 
   async function handleCopyDiagnostics() {
     const info = [
-      "AuraPDF v1.0.0",
+      "Vela PDF v1.0.0",
       `Runtime: ${isTauriContext() ? "Desktop (Tauri)" : "Web"}`,
       `Engine: PDFium (Native Rust)`,
       `Library: ${libraryPath} (${libraryDocs.length} documents)`,
@@ -894,12 +894,12 @@ function AboutSection({
     <div>
       <div className="surface-card flex items-center gap-4 mb-6 rounded-xl border border-border/70 bg-card p-5">
         <div className="w-12 h-12 flex items-center justify-center shrink-0">
-          <AuraLogo size={44} />
+          <VelaLogo size={44} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h2 className="font-serif text-[30px] leading-[1.1] font-normal tracking-[-0.02em] text-foreground">
-              AuraPDF
+              Vela PDF
             </h2>
             <span className="text-[11px] font-mono font-medium px-2 py-0.5 rounded-full bg-[var(--surface-subtle)] border border-border/80 text-muted-foreground tabular-nums">
               v1.0.0
@@ -973,7 +973,7 @@ function AboutSection({
           type="button"
           onClick={() => {
             void NativePdfEngine.openExternalUri(
-              "https://github.com/rayyyzer/AuraPDF/issues",
+              "https://github.com/rayyyzer/vela-pdf/issues",
             ).catch((err) => {
               console.warn("Failed to open issue tracker:", err)
             })

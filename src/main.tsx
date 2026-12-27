@@ -16,11 +16,11 @@ import "@fontsource/jetbrains-mono/500.css"
 import "./index.css"
 
 window.addEventListener("error", (event) => {
-  console.error("[AURA_GLOBAL_ERROR]", event.error || event.message)
+  console.error("[VELA_GLOBAL_ERROR]", event.error || event.message)
 })
 
 window.addEventListener("unhandledrejection", (event) => {
-  console.error("[AURA_UNHANDLED_REJECTION]", event.reason)
+  console.error("[VELA_UNHANDLED_REJECTION]", event.reason)
 })
 
 // Prevent WebView2 native page zoom (Ctrl/Meta + wheel or zoom hotkeys) from

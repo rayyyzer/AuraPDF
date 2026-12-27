@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn load_returns_none_for_missing_or_corrupt_files() {
-        let temp_dir = std::env::temp_dir().join(format!("aurapdf_ws_test_{}", std::process::id()));
+        let temp_dir = std::env::temp_dir().join(format!("velapdf_ws_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&temp_dir);
 
         let missing = temp_dir.join("does_not_exist.json");
@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn save_and_load_roundtrip_atomically() {
         let temp_dir =
-            std::env::temp_dir().join(format!("aurapdf_ws_roundtrip_{}", std::process::id()));
+            std::env::temp_dir().join(format!("velapdf_ws_roundtrip_{}", std::process::id()));
         let path = temp_dir.join("window-state.json");
         let _ = std::fs::remove_dir_all(&temp_dir);
 

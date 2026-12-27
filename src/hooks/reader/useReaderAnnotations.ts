@@ -231,7 +231,7 @@ export function useReaderAnnotations({
           note: initialNote || "Note",
         })
         window.dispatchEvent(
-          new CustomEvent("aura:open-note-editor", {
+          new CustomEvent("vela:open-note-editor", {
             detail: {
               annotationId: newId,
               docId,

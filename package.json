@@ -1,12 +1,12 @@
 {
-  "name": "aurapdf",
+  "name": "vela-pdf",
   "private": true,
   "version": "1.0.0",
   "author": "A R Muhammad Rayhan",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/rayyyzer/AuraPDF.git"
+    "url": "https://github.com/rayyyzer/vela-pdf.git"
   },
   "type": "module",
   "scripts": {

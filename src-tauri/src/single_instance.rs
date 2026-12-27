@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, Manager};
 ///
 /// This used to be a hardcoded constant baked into the binary, so any local process could
 /// read the endpoint file and drive the app: write a hand-made
-/// `{"token":"aurapdf-single-instance-v1","args":[...]}` line and the running instance would
+/// `{"token":"velapdf-single-instance-v1","args":[...]}` line and the running instance would
 /// open whatever file it named. The token is now generated per process from OS randomness,
 /// so possessing the endpoint file is required to talk to it.
 fn ipc_token() -> &'static str {
@@ -53,7 +53,7 @@ struct ForwardedInvocation {
 }
 
 fn endpoint_file_path() -> PathBuf {
-    std::env::temp_dir().join("com.aurapdf.app.single_instance.json")
+    std::env::temp_dir().join("com.velapdf.app.single_instance.json")
 }
 
 /// Attempt to forward the current process's CLI arguments to an already-running primary instance.
@@ -135,7 +135,7 @@ pub fn start_primary_instance_listener(app_handle: AppHandle) {
     }
 
     std::thread::Builder::new()
-        .name("aurapdf-single-instance".to_string())
+        .name("velapdf-single-instance".to_string())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
                 handle_incoming_invocation(stream, &app_handle);
@@ -180,7 +180,7 @@ fn handle_incoming_invocation(mut stream: TcpStream, app_handle: &AppHandle) {
     }
 
     if has_items {
-        let _ = app_handle.emit("aurapdf://open-files", ());
+        let _ = app_handle.emit("velapdf://open-files", ());
     }
 }
 
@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn test_single_instance_ipc_forwarding() {
         let _ = drain_launch_items();
-        let temp_dir = std::env::temp_dir().join("aurapdf_test_ipc");
+        let temp_dir = std::env::temp_dir().join("velapdf_test_ipc");
         let _ = std::fs::create_dir_all(&temp_dir);
         let endpoint_path = temp_dir.join("instance.json");
         let pdf_path = temp_dir.join("forwarded sample.pdf");
@@ -237,7 +237,7 @@ mod tests {
         });
 
         let args = vec![
-            "AuraPDF.exe".to_string(),
+            "VelaPDF.exe".to_string(),
             pdf_path.to_string_lossy().to_string(),
         ];
         let forwarded = try_forward_to_endpoint(&endpoint_path, &args, None);
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn test_single_instance_cross_process_distinct_tokens() {
         let _ = drain_launch_items();
-        let temp_dir = std::env::temp_dir().join("aurapdf_test_ipc_distinct");
+        let temp_dir = std::env::temp_dir().join("velapdf_test_ipc_distinct");
         let _ = std::fs::create_dir_all(&temp_dir);
         let endpoint_path = temp_dir.join("instance_distinct.json");
         let pdf_path = temp_dir.join("cross process.pdf");
@@ -298,7 +298,7 @@ mod tests {
         });
 
         let args = vec![
-            "AuraPDF.exe".to_string(),
+            "VelaPDF.exe".to_string(),
             pdf_path.to_string_lossy().to_string(),
         ];
         let forwarded = try_forward_to_endpoint(&endpoint_path, &args, None);

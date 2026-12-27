@@ -627,9 +627,9 @@ button.bg-primary:not(:disabled):active {
 /* ── Printing ─────────────────────────────────────────────────────────────
    The reader virtualises pages, so printing the live DOM would only ever capture the
    pages that happen to be mounted. `services/print.ts` renders the requested pages into
-   #aurapdf-print-root; everything else is hidden while the print dialog is open. */
+   #velapdf-print-root; everything else is hidden while the print dialog is open. */
 
-#aurapdf-print-root {
+#velapdf-print-root {
   display: none;
 }
 
@@ -648,11 +648,11 @@ button.bg-primary:not(:disabled):active {
   }
 
   #root,
-  body > *:not(#aurapdf-print-root) {
+  body > *:not(#velapdf-print-root) {
     display: none !important;
   }
 
-  #aurapdf-print-root {
+  #velapdf-print-root {
     display: block !important;
     position: static !important;
     margin: 0 !important;
@@ -660,7 +660,7 @@ button.bg-primary:not(:disabled):active {
     background: #ffffff !important;
   }
 
-  .aurapdf-print-page {
+  .velapdf-print-page {
     width: 100vw;
     height: 100vh;
     max-width: 100%;
@@ -678,12 +678,12 @@ button.bg-primary:not(:disabled):active {
     page-break-inside: avoid;
   }
 
-  .aurapdf-print-page:last-child {
+  .velapdf-print-page:last-child {
     break-after: auto;
     page-break-after: auto;
   }
 
-  .aurapdf-print-page img {
+  .velapdf-print-page img {
     display: block;
     width: 100%;
     height: 100%;

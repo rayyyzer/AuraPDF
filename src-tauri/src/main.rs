@@ -9,7 +9,7 @@ fn main() {
             std::backtrace::Backtrace::force_capture()
         );
         let _ = std::fs::write(
-            std::env::temp_dir().join("aurapdf_panic.log"),
+            std::env::temp_dir().join("velapdf_panic.log"),
             &msg,
         );
     }));

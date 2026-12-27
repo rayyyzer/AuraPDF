@@ -630,7 +630,7 @@ mod tests {
     #[test]
     fn test_flatten_form_fields_atomic_save_removes_interactive_widgets() {
         let dir = std::env::temp_dir().join(format!(
-            "aurapdf_forms_flatten_{}",
+            "velapdf_forms_flatten_{}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).unwrap();

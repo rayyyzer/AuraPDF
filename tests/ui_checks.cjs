@@ -56,7 +56,7 @@ async function main() {
 
     // Light theme is driven by the app's own persisted mode, so set it the way the
     // Settings screen does and reload rather than forcing a class the app overwrites.
-    await page.evaluate(() => localStorage.setItem("aura:themeMode", "light"))
+    await page.evaluate(() => localStorage.setItem("vela:themeMode", "light"))
     await page.reload()
     await page.waitForTimeout(1400)
     const lightLogo = await page.evaluate(() =>
@@ -69,7 +69,7 @@ async function main() {
     await check("light theme actually applies", isLight)
     await page.screenshot({ path: path.join(OUT, "21-theme-light.png") })
 
-    await page.evaluate(() => localStorage.setItem("aura:themeMode", "dark"))
+    await page.evaluate(() => localStorage.setItem("vela:themeMode", "dark"))
     await page.reload()
     await page.waitForTimeout(1400)
     const darkLogo = await page.evaluate(() =>
@@ -129,7 +129,7 @@ async function main() {
       await page.waitForTimeout(700)
       const printDialog = page.locator('[role="dialog"][aria-label="Print"]')
       await check("print opens an in-app sheet", (await printDialog.count()) === 1)
-      const printRoots = await page.locator("#aurapdf-print-root").count()
+      const printRoots = await page.locator("#velapdf-print-root").count()
       await check("nothing is sent to the printer before confirming", printRoots === 0)
       await page.screenshot({ path: path.join(OUT, "28-print-sheet.png") })
       await page.keyboard.press("Escape")

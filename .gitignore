@@ -22,12 +22,12 @@ logs/
 # Local build & temporary artifacts
 src-tauri/target/
 src-tauri/node_modules/
-AuraPDF_Latest_Patch/
+*_Latest_Patch/
 *.patch
 *.zip
 *.tgz
 rustup-init.exe
-aurapdf_dump.txt
+*_dump.txt
 auto-*.mjs
 
 # Scratch reports and local artifacts

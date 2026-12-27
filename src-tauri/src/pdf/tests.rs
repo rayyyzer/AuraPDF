@@ -156,7 +156,7 @@ pub(crate) fn build_raw_pdf(objects: &[&str]) -> Vec<u8> {
 fn test_safe_uri_validation() {
     assert!(is_safe_external_uri("https://example.com/path?a=1#frag"));
     assert!(is_safe_external_uri("HTTP://EXAMPLE.ORG"));
-    assert!(is_safe_external_uri("  https://aurapdf.dev/docs  "));
+    assert!(is_safe_external_uri("  https://velapdf.dev/docs  "));
     assert!(is_safe_external_uri("mailto:support@example.com"));
     assert!(is_safe_external_uri("MAILTO:user@example.org?subject=Hi"));
 
@@ -409,7 +409,7 @@ fn pdf_hex(bytes: &[u8]) -> String {
 }
 
 fn build_encrypted_test_pdf(user_pw: &str, owner_pw: &str) -> Vec<u8> {
-    let file_id: [u8; 16] = *b"AURAPDFTESTID001";
+    let file_id: [u8; 16] = *b"VELAPDFTESTID001";
     let perm_bits: i32 = -4; // All print/modify/copy bits enabled (0xFFFFFFFC)
 
     // Algorithm 3.3 (R=2, 40-bit)
@@ -498,7 +498,7 @@ fn build_encrypted_test_pdf(user_pw: &str, owner_pw: &str) -> Vec<u8> {
 fn test_encrypted_pdf_end_to_end_unlock_forms_export_and_cleanup() {
     let pdfium = shared_test_pdfium();
     let temp_dir = std::env::temp_dir().join(format!(
-        "aurapdf_encrypted_e2e_{}_{}",
+        "velapdf_encrypted_e2e_{}_{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -624,7 +624,7 @@ fn test_thumbnail_cache_key_and_corruption_rejection() {
     assert_ne!(base, thumbnail_cache_key(r"C:\Docs\Sample.pdf", 1024, 1700000000000, 0, 320));
 
     let temp_dir = std::env::temp_dir().join(format!(
-        "aurapdf_thumb_cache_test_{}",
+        "velapdf_thumb_cache_test_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -653,7 +653,7 @@ fn test_thumbnail_cache_key_and_corruption_rejection() {
 #[test]
 fn test_render_thumbnail_uses_disk_cache_without_retaining_handle() {
     let temp_dir = std::env::temp_dir().join(format!(
-        "aurapdf_thumb_e2e_test_{}",
+        "velapdf_thumb_e2e_test_{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&temp_dir);

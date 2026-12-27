@@ -255,13 +255,13 @@ export function useLaunchHandler({
     }
   }, [])
 
-  // Listen for single-instance forwarded PDF launches while AuraPDF is already running
+  // Listen for single-instance forwarded PDF launches while Vela PDF is already running
   useEffect(() => {
     if (!isTauriContext()) return
     let unlisten: (() => void) | undefined
     import("@tauri-apps/api/event")
       .then(({ listen }) =>
-        listen("aurapdf://open-files", async () => {
+        listen("velapdf://open-files", async () => {
           try {
             const opened = await drainAndOpenLaunchQueue()
             if (opened.length > 0) {

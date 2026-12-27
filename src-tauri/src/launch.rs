@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn test_paths_with_spaces_and_quotes() {
-        let temp_dir = std::env::temp_dir().join("aurapdf_test_spaces");
+        let temp_dir = std::env::temp_dir().join("velapdf_test_spaces");
         let _ = std::fs::create_dir_all(&temp_dir);
         let pdf_path = create_temp_pdf(&temp_dir, "My Financial Report (2026) - Final.pdf");
 
@@ -285,12 +285,12 @@ mod tests {
 
     #[test]
     fn test_unicode_filenames_and_paths() {
-        let temp_dir = std::env::temp_dir().join("aurapdf_test_日本語_🚀");
+        let temp_dir = std::env::temp_dir().join("velapdf_test_日本語_🚀");
         let _ = std::fs::create_dir_all(&temp_dir);
         let pdf_path = create_temp_pdf(&temp_dir, "契約書_Résumé_Αθήνα.pdf");
 
         let items = extract_launch_items_from_args(
-            vec!["AuraPDF.exe".to_string(), pdf_path.to_string_lossy().to_string()],
+            vec!["VelaPDF.exe".to_string(), pdf_path.to_string_lossy().to_string()],
             None,
         );
         assert_eq!(items.len(), 1);
@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn test_invalid_and_missing_files() {
-        let temp_dir = std::env::temp_dir().join("aurapdf_test_invalid");
+        let temp_dir = std::env::temp_dir().join("velapdf_test_invalid");
         let _ = std::fs::create_dir_all(&temp_dir);
 
         let fake_pdf = temp_dir.join("not_a_real_pdf.pdf");
@@ -317,7 +317,7 @@ mod tests {
 
         let items = extract_launch_items_from_args(
             vec![
-                "AuraPDF.exe".to_string(),
+                "VelaPDF.exe".to_string(),
                 "--some-flag".to_string(),
                 fake_pdf.to_string_lossy().to_string(),
                 missing_pdf.to_string_lossy().to_string(),

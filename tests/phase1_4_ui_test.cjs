@@ -1,5 +1,5 @@
 /**
- * Automated UI, Interaction & Visual Verification for AuraPDF Phases 1-4
+ * Automated UI, Interaction & Visual Verification for Vela PDF Phases 1-4
  * Tests: Dark / AMOLED / Light themes, Inline Password Unlock, Hyperlinks & Selection/Drag safety,
  * Navigation History (Back/Forward + Alt+Arrow), Interactive AcroForm Overlays & Save Modal,
  * Visual Page Organizer Modal, Embedded Inspector & Signatures, and Resizable Split View.
@@ -59,7 +59,7 @@ function installTauriMockScript() {
     ctx.fillText(
       docId === "2"
         ? `Research Paper on Typography — Page ${pageIndex + 1}`
-        : `AuraPDF Interactive Workspace — Page ${pageIndex + 1}`,
+        : `Vela PDF Interactive Workspace — Page ${pageIndex + 1}`,
       Math.round(48 * scale),
       Math.round(72 * scale),
     )
@@ -160,7 +160,7 @@ function installTauriMockScript() {
         } else if (!window.__primaryDocId) {
           window.__primaryDocId = args.id
         }
-        const forceLocked = window.localStorage.getItem("aura:testRequirePassword") === "1"
+        const forceLocked = window.localStorage.getItem("vela:testRequirePassword") === "1"
         if (forceLocked && !isSecondDoc) {
           if (!args.password) {
             throw "PASSWORD_PROTECTED: This document requires a password"
@@ -186,7 +186,7 @@ function installTauriMockScript() {
 
       if (cmd === "pdf_render_thumbnail") {
         const isSecond = /Typography|research-paper|mock-sample-2/i.test(String(args.path || ""))
-        const forceLocked = window.localStorage.getItem("aura:testRequirePassword") === "1"
+        const forceLocked = window.localStorage.getItem("vela:testRequirePassword") === "1"
         if (forceLocked && !isSecond) {
           throw "PASSWORD_PROTECTED"
         }
@@ -221,7 +221,7 @@ function installTauriMockScript() {
           },
           {
             id: `${args.id}:native:${p}:1`,
-            text: "AuraPDF precision rendering text layer sample.",
+            text: "Vela PDF precision rendering text layer sample.",
             x: 48,
             y: 710,
             width: 310,
@@ -484,9 +484,9 @@ async function runSuite() {
     // 1. Test AMOLED theme on Dashboard & Reader
     console.log("\n[1/6] Testing AMOLED & Light themes...")
     await page.evaluate(() => {
-      localStorage.setItem("aura:themeMode", "dark")
-      localStorage.setItem("aura:amoled", "true")
-      localStorage.removeItem("aura:testRequirePassword")
+      localStorage.setItem("vela:themeMode", "dark")
+      localStorage.setItem("vela:amoled", "true")
+      localStorage.removeItem("vela:testRequirePassword")
     })
     await page.reload({ waitUntil: "domcontentloaded" })
     await page.waitForTimeout(900)
@@ -504,8 +504,8 @@ async function runSuite() {
 
     // Switch back to regular Dark mode for balanced dark verification
     await page.evaluate(() => {
-      localStorage.setItem("aura:amoled", "false")
-      localStorage.setItem("aura:themeMode", "dark")
+      localStorage.setItem("vela:amoled", "false")
+      localStorage.setItem("vela:themeMode", "dark")
     })
     await page.reload({ waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1000)
@@ -513,8 +513,8 @@ async function runSuite() {
     // 2. Password Protection & Unlock UI
     console.log("\n[2/6] Testing Inline Password Unlock...")
     await page.evaluate(() => {
-      localStorage.setItem("aura:testRequirePassword", "1")
-      localStorage.removeItem("aura:mock_storage")
+      localStorage.setItem("vela:testRequirePassword", "1")
+      localStorage.removeItem("vela:mock_storage")
     })
     await page.reload({ waitUntil: "domcontentloaded" })
     await page.waitForTimeout(900)
@@ -561,7 +561,7 @@ async function runSuite() {
     await pwInput.press("Enter")
     await page.waitForTimeout(1200)
     check("correct password unlocks document into reader", (await pwDialog.count()) === 0)
-    await page.evaluate(() => localStorage.removeItem("aura:testRequirePassword"))
+    await page.evaluate(() => localStorage.removeItem("vela:testRequirePassword"))
 
     // 3. Hyperlinks, Navigation History & Interactive Forms
     console.log("\n[3/6] Testing Hyperlinks, Navigation History & AcroForm Controls...")
@@ -1188,8 +1188,8 @@ async function runSuite() {
 
     // Verify Light Theme on Split View + Page Organizer (tabs remain persisted across reload)
     await page.evaluate(() => {
-      localStorage.setItem("aura:themeMode", "light")
-      localStorage.setItem("aura:amoled", "false")
+      localStorage.setItem("vela:themeMode", "light")
+      localStorage.setItem("vela:amoled", "false")
     })
     await page.reload({ waitUntil: "domcontentloaded" })
     await page.waitForTimeout(1000)

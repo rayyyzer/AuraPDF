@@ -12,6 +12,65 @@ pub mod window_state;
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_log::{Target, TargetKind};
 
+/// One-time migration from legacy AuraPDF (`com.aurapdf.desktop/aurapdf.db`) to
+/// Vela PDF (`com.velapdf.desktop/velapdf.db`) so existing libraries and folders carry over.
+fn migrate_legacy_database_from_dirs(legacy_dir: &std::path::Path, new_dir: &std::path::Path) -> bool {
+    let new_db = new_dir.join("velapdf.db");
+    if new_db.exists() {
+        return false;
+    }
+    let legacy_db = legacy_dir.join("aurapdf.db");
+    if !legacy_db.exists() {
+        return false;
+    }
+    if let Err(err) = std::fs::create_dir_all(new_dir) {
+        log::warn!("[DB] Failed to create config dir for legacy migration: {err}");
+        return false;
+    }
+
+    let tmp_db = new_dir.join("velapdf.db.migrating");
+    if let Err(err) = std::fs::copy(&legacy_db, &tmp_db) {
+        log::warn!("[DB] Failed to copy legacy database: {err}");
+        return false;
+    }
+
+    let legacy_wal = legacy_dir.join("aurapdf.db-wal");
+    let new_wal = new_dir.join("velapdf.db-wal");
+    if legacy_wal.exists() {
+        let _ = std::fs::copy(&legacy_wal, &new_wal);
+    }
+
+    let legacy_shm = legacy_dir.join("aurapdf.db-shm");
+    let new_shm = new_dir.join("velapdf.db-shm");
+    if legacy_shm.exists() {
+        let _ = std::fs::copy(&legacy_shm, &new_shm);
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_db, &new_db) {
+        let _ = std::fs::remove_file(&tmp_db);
+        log::warn!("[DB] Failed to finalize legacy database migration: {err}");
+        return false;
+    }
+
+    log::info!(
+        "[DB] Migrated legacy database from {} to {}",
+        legacy_db.display(),
+        new_db.display()
+    );
+    true
+}
+
+fn migrate_legacy_database(app: &tauri::AppHandle) {
+    let Ok(config_dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let Some(parent) = config_dir.parent() else {
+        return;
+    };
+    let legacy_dir = parent.join("com.aurapdf.desktop");
+    migrate_legacy_database_from_dirs(&legacy_dir, &config_dir);
+}
+
 /// Keeps one copy of the database from before the current launch.
 ///
 /// Migrations run on every start and are the only operation that can lose user data
@@ -21,13 +80,13 @@ fn backup_database(app: &tauri::AppHandle) {
     let Ok(config_dir) = app.path().app_config_dir() else {
         return;
     };
-    let database = config_dir.join("aurapdf.db");
+    let database = config_dir.join("velapdf.db");
     if !database.exists() {
         return;
     }
-    let backup = config_dir.join("aurapdf.db.bak");
-    let wal = config_dir.join("aurapdf.db-wal");
-    let backup_wal = config_dir.join("aurapdf.db.bak-wal");
+    let backup = config_dir.join("velapdf.db.bak");
+    let wal = config_dir.join("velapdf.db-wal");
+    let backup_wal = config_dir.join("velapdf.db.bak-wal");
 
     let effective_db_time = [
         std::fs::metadata(&database).and_then(|m| m.modified()).ok(),
@@ -68,7 +127,7 @@ fn backup_database(app: &tauri::AppHandle) {
 
 #[tauri::command]
 fn get_db_url() -> Option<String> {
-    std::env::var("AURAPDF_DB_URL")
+    std::env::var("VELAPDF_DB_URL")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -80,12 +139,12 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let cwd = std::env::current_dir().ok();
 
-    // 1. Single-instance check: if an existing AuraPDF instance is running, forward CLI args & exit immediately
+    // 1. Single-instance check: if an existing Vela PDF instance is running, forward CLI args & exit immediately
     if single_instance::try_forward_to_running_instance(&args, cwd.as_deref()) {
         std::process::exit(0);
     }
 
-    // 2. Parse initial CLI arguments (e.g. `AuraPDF.exe "C:\path\to\file.pdf"`) and enqueue for React startup
+    // 2. Parse initial CLI arguments (e.g. `VelaPDF.exe "C:\path\to\file.pdf"`) and enqueue for React startup
     let initial_items = launch::extract_launch_items_from_args(&args, cwd.as_deref());
     launch::enqueue_launch_items(initial_items);
 
@@ -153,12 +212,12 @@ pub fn run() {
             // Logging is initialised before anything else. It used to be registered at the
             // end of setup, which meant every message emitted during startup — including the
             // file-association warning and the startup banner — was written to no target at
-            // all. Writes to %LOCALAPPDATA%/com.aurapdf.desktop/logs on Windows.
+            // all. Writes to %LOCALAPPDATA%/com.velapdf.desktop/logs on Windows.
             app.handle().plugin(
                 tauri_plugin_log::Builder::default()
                     .targets([
                         Target::new(TargetKind::LogDir {
-                            file_name: Some("aurapdf".into()),
+                            file_name: Some("velapdf".into()),
                         }),
                         Target::new(TargetKind::Stdout),
                     ])
@@ -172,7 +231,7 @@ pub fn run() {
             )?;
 
             log::info!(
-                "[STARTUP] AuraPDF {} on {}",
+                "[STARTUP] Vela PDF {} on {}",
                 env!("CARGO_PKG_VERSION"),
                 std::env::consts::OS
             );
@@ -231,10 +290,56 @@ pub fn run() {
                 }
             }
             if !isolated_profile {
+                migrate_legacy_database(app.handle());
                 backup_database(app.handle());
             }
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrate_legacy_database_copies_db_and_sidecars_once() {
+        let root = std::env::temp_dir().join(format!("velapdf_db_migrate_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let legacy_dir = root.join("com.aurapdf.desktop");
+        let new_dir = root.join("com.velapdf.desktop");
+        std::fs::create_dir_all(&legacy_dir).unwrap();
+
+        std::fs::write(legacy_dir.join("aurapdf.db"), b"legacy-sqlite-data").unwrap();
+        std::fs::write(legacy_dir.join("aurapdf.db-wal"), b"legacy-wal").unwrap();
+        std::fs::write(legacy_dir.join("aurapdf.db-shm"), b"legacy-shm").unwrap();
+
+        assert!(migrate_legacy_database_from_dirs(&legacy_dir, &new_dir));
+        assert_eq!(
+            std::fs::read(new_dir.join("velapdf.db")).unwrap(),
+            b"legacy-sqlite-data"
+        );
+        assert_eq!(
+            std::fs::read(new_dir.join("velapdf.db-wal")).unwrap(),
+            b"legacy-wal"
+        );
+        assert_eq!(
+            std::fs::read(new_dir.join("velapdf.db-shm")).unwrap(),
+            b"legacy-shm"
+        );
+        assert!(!new_dir.join("velapdf.db.migrating").exists());
+        // Legacy DB remains untouched for safety
+        assert!(legacy_dir.join("aurapdf.db").exists());
+
+        // Subsequent runs must NOT overwrite the existing velapdf.db
+        std::fs::write(new_dir.join("velapdf.db"), b"updated-vela-data").unwrap();
+        assert!(!migrate_legacy_database_from_dirs(&legacy_dir, &new_dir));
+        assert_eq!(
+            std::fs::read(new_dir.join("velapdf.db")).unwrap(),
+            b"updated-vela-data"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

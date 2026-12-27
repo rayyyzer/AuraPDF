@@ -10,7 +10,7 @@ const os = require("os")
 const path = require("path")
 
 const root = path.resolve(__dirname, "..")
-const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "aurapdf-selection-"))
+const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "velapdf-selection-"))
 
 try {
   execFileSync(

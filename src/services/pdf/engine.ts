@@ -341,7 +341,7 @@ export class NativePdfEngine {
       const mockResult: UnifiedTextSegment[] = [
         {
           id: `${OCR_PIPELINE_VERSION}-${id}:native:${pageIndex}:0`,
-          text: `AuraPDF Document Preview — Page ${pageIndex + 1}`,
+          text: `Vela PDF Document Preview — Page ${pageIndex + 1}`,
           x: 54,
           y: 770,
           width: 320,
@@ -691,7 +691,7 @@ export class NativePdfEngine {
     const q = query.trim().toLowerCase()
     if (!q) return []
     if (!isTauriContext()) {
-      if ("aurapdf".includes(q) || "document".includes(q) || "high".includes(q) || "preview".includes(q)) {
+      if ("vela pdf".includes(q) || "velapdf".includes(q) || "document".includes(q) || "high".includes(q) || "preview".includes(q)) {
         return [{ page: 0, bounds: [{ x: 54, y: 770, width: 140, height: 18 }] }]
       }
       return []

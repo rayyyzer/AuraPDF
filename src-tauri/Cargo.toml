@@ -4,13 +4,13 @@ version = "1.0.0"
 description = "Native Windows desktop PDF reader and annotation studio"
 authors = ["A R Muhammad Rayhan <rayyyzer@users.noreply.github.com>"]
 license = "MIT"
-repository = "https://github.com/rayyyzer/AuraPDF"
+repository = "https://github.com/rayyyzer/vela-pdf"
 edition = "2021"
 rust-version = "1.77.2"
-default-run = "AuraPDF"
+default-run = "VelaPDF"
 
 [[bin]]
-name = "AuraPDF"
+name = "VelaPDF"
 path = "src/main.rs"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

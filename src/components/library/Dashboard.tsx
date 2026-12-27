@@ -19,7 +19,7 @@ import { NativePdfEngine } from "../../services/pdf/engine"
 import { openPdfFilesDirect, type PickedPdf } from "../../services/pdf/import"
 import { db, normalizeDocumentPath } from "../../services/db"
 import { PageThumbnail } from "../reader/PageThumbnail"
-import AuraLogo from "../AuraLogo"
+import VelaLogo from "../VelaLogo"
 
 import { useAppStore } from "../../stores/useAppStore"
 import { useShallow } from "zustand/react/shallow"
@@ -715,11 +715,11 @@ function EmptyState({ onImport }: { onImport: () => void }) {
   return (
     <div className="flex-1 flex flex-col items-center justify-center gap-5 p-8 text-center select-none fade-in">
       <div className="w-16 h-16 flex items-center justify-center hover:scale-105 transition-transform duration-300">
-        <AuraLogo size={56} />
+        <VelaLogo size={56} />
       </div>
       <div className="max-w-md">
         <h2 className="font-serif text-[32px] leading-[1.1] font-normal tracking-[-0.02em] text-foreground">
-          Welcome to AuraPDF
+          Welcome to Vela PDF
         </h2>
         <p className="text-sm text-muted-foreground mt-1.5 leading-relaxed">
           Open any PDF file or drag and drop documents directly onto this window to start reading with zero friction.

@@ -502,7 +502,7 @@ export function FormFieldLayer({
             12,
             Math.min(box.width, box.height, 22),
           )
-          const radioGroupName = `aurapdf-radio-${docId}-${pageIndex}-${
+          const radioGroupName = `velapdf-radio-${docId}-${pageIndex}-${
             field.name.trim() || field.annotation_index
           }`
           return (

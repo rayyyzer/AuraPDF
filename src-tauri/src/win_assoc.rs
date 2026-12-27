@@ -1,4 +1,4 @@
-pub const APP_USER_MODEL_ID: &str = "com.aurapdf.desktop";
+pub const APP_USER_MODEL_ID: &str = "com.velapdf.desktop";
 
 #[cfg(windows)]
 mod imp {
@@ -172,50 +172,50 @@ mod imp {
         }
     }
 
-    /// Register AuraPDF in HKCU for Windows "Open With" and "Default Apps" WITHOUT overriding
+    /// Register Vela PDF in HKCU for Windows "Open With" and "Default Apps" WITHOUT overriding
     /// the user's existing default PDF viewer (`UserChoice` or existing `.pdf` default class).
     pub fn register_pdf_file_association_for_exe(exe_path: &Path) -> Result<(), String> {
         let exe_str = crate::launch::normalize_windows_path_string(exe_path);
         let open_cmd = format!("\"{}\" \"%1\"", exe_str);
         let icon_str = format!("\"{}\",0", exe_str);
 
-        // 1. Register ProgID `AuraPDF.pdf`
-        set_hkcu_string(r"Software\Classes\AuraPDF.pdf", None, "PDF Document")?;
+        // 1. Register ProgID `VelaPDF.pdf`
+        set_hkcu_string(r"Software\Classes\VelaPDF.pdf", None, "PDF Document")?;
         set_hkcu_string(
-            r"Software\Classes\AuraPDF.pdf",
+            r"Software\Classes\VelaPDF.pdf",
             Some("FriendlyTypeName"),
             "PDF Document",
         )?;
         set_hkcu_string(
-            r"Software\Classes\AuraPDF.pdf\DefaultIcon",
+            r"Software\Classes\VelaPDF.pdf\DefaultIcon",
             None,
             &icon_str,
         )?;
         set_hkcu_string(
-            r"Software\Classes\AuraPDF.pdf\shell\open",
+            r"Software\Classes\VelaPDF.pdf\shell\open",
             None,
-            "Open with AuraPDF",
+            "Open with Vela PDF",
         )?;
         set_hkcu_string(
-            r"Software\Classes\AuraPDF.pdf\shell\open",
+            r"Software\Classes\VelaPDF.pdf\shell\open",
             Some("FriendlyAppName"),
-            "AuraPDF",
+            "Vela PDF",
         )?;
         set_hkcu_string(
-            r"Software\Classes\AuraPDF.pdf\shell\open\command",
+            r"Software\Classes\VelaPDF.pdf\shell\open\command",
             None,
             &open_cmd,
         )?;
 
-        // 2. Register under `.pdf\OpenWithProgids` (adds AuraPDF to Windows "Open with" menu without overriding default)
+        // 2. Register under `.pdf\OpenWithProgids` (adds Vela PDF to Windows "Open with" menu without overriding default)
         set_hkcu_string(
             r"Software\Classes\.pdf\OpenWithProgids",
-            Some("AuraPDF.pdf"),
+            Some("VelaPDF.pdf"),
             "",
         )?;
         // Only set `.pdf` fallback default if the user has NO existing class registered in HKCU\.pdf
         if !has_non_empty_default_value(r"Software\Classes\.pdf") {
-            let _ = set_hkcu_string(r"Software\Classes\.pdf", None, "AuraPDF.pdf");
+            let _ = set_hkcu_string(r"Software\Classes\.pdf", None, "VelaPDF.pdf");
         }
         let _ = set_hkcu_string(
             r"Software\Classes\.pdf",
@@ -223,15 +223,15 @@ mod imp {
             "application/pdf",
         );
 
-        // 3. Register under `Software\Classes\Applications\AuraPDF.exe` (and current exe filename)
+        // 3. Register under `Software\Classes\Applications\VelaPDF.exe` (and current exe filename)
         let exe_filename = exe_path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "AuraPDF.exe".to_string());
+            .unwrap_or_else(|| "VelaPDF.exe".to_string());
 
-        for app_exe_name in ["AuraPDF.exe", exe_filename.as_str()] {
+        for app_exe_name in ["VelaPDF.exe", exe_filename.as_str()] {
             let base_key = format!(r"Software\Classes\Applications\{}", app_exe_name);
-            set_hkcu_string(&base_key, Some("FriendlyAppName"), "AuraPDF")?;
+            set_hkcu_string(&base_key, Some("FriendlyAppName"), "Vela PDF")?;
             set_hkcu_string(&format!(r"{}\DefaultIcon", base_key), None, &icon_str)?;
             set_hkcu_string(&format!(r"{}\SupportedTypes", base_key), Some(".pdf"), "")?;
             set_hkcu_string(
@@ -241,26 +241,26 @@ mod imp {
             )?;
         }
 
-        // 4. Register Capabilities & RegisteredApplications (makes AuraPDF selectable in Windows Settings -> Default Apps)
+        // 4. Register Capabilities & RegisteredApplications (makes Vela PDF selectable in Windows Settings -> Default Apps)
         set_hkcu_string(
-            r"Software\aurapdf\AuraPDF\Capabilities",
+            r"Software\velapdf\VelaPDF\Capabilities",
             Some("ApplicationName"),
-            "AuraPDF",
+            "Vela PDF",
         )?;
         set_hkcu_string(
-            r"Software\aurapdf\AuraPDF\Capabilities",
+            r"Software\velapdf\VelaPDF\Capabilities",
             Some("ApplicationDescription"),
-            "AuraPDF — Fast, Native Windows PDF Reader",
+            "Vela PDF: Fast, Native Windows PDF Studio",
         )?;
         set_hkcu_string(
-            r"Software\aurapdf\AuraPDF\Capabilities\FileAssociations",
+            r"Software\velapdf\VelaPDF\Capabilities\FileAssociations",
             Some(".pdf"),
-            "AuraPDF.pdf",
+            "VelaPDF.pdf",
         )?;
         set_hkcu_string(
             r"Software\RegisteredApplications",
-            Some("AuraPDF"),
-            r"Software\aurapdf\AuraPDF\Capabilities",
+            Some("Vela PDF"),
+            r"Software\velapdf\VelaPDF\Capabilities",
         )?;
 
         unsafe {
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn app_user_model_id_matches_tauri_identifier() {
-        assert_eq!(APP_USER_MODEL_ID, "com.aurapdf.desktop");
+        assert_eq!(APP_USER_MODEL_ID, "com.velapdf.desktop");
     }
 
     #[test]
@@ -347,7 +347,7 @@ mod tests {
     #[test]
     #[ignore = "writes to the current user's Windows registry"]
     fn test_windows_registry_file_association_registration() {
-        let exe_path = std::path::PathBuf::from(r"C:\Program Files\AuraPDF\AuraPDF.exe");
+        let exe_path = std::path::PathBuf::from(r"C:\Program Files\Vela PDF\VelaPDF.exe");
         register_pdf_file_association_for_exe(&exe_path)
             .expect("should register HKCU PDF association cleanly");
     }

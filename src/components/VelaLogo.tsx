@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react"
 import type React from "react"
 import { COLOR_THEMES } from "../theme"
 
-interface AuraLogoProps {
+interface VelaLogoProps {
   size?: number
   className?: string
   withBackdrop?: boolean
@@ -41,24 +41,24 @@ function useRootThemeFlags(): { isLight: boolean; isAmoled: boolean } {
   return flags
 }
 
-export default function AuraLogo({
+export default function VelaLogo({
   size = 36,
   className = "",
   withBackdrop = false,
   forceTheme,
-}: AuraLogoProps) {
+}: VelaLogoProps) {
   const { isLight: themeIsLight, isAmoled } = useRootThemeFlags()
   const isLight = forceTheme ? forceTheme === "light" : themeIsLight
   const rawId = useId()
   const uid = rawId.replace(/[^a-zA-Z0-9_]/g, "")
 
-  const bgId = `aura-bg-${uid}`
-  const frontId = `aura-front-${uid}`
-  const midId = `aura-mid-${uid}`
-  const backId = `aura-back-${uid}`
-  const pageShadowId = `aura-page-shadow-${uid}`
-  const deepShadowId = `aura-deep-shadow-${uid}`
-  const glowBlurId = `aura-glow-blur-${uid}`
+  const bgId = `vela-bg-${uid}`
+  const frontId = `vela-front-${uid}`
+  const midId = `vela-mid-${uid}`
+  const backId = `vela-back-${uid}`
+  const pageShadowId = `vela-page-shadow-${uid}`
+  const deepShadowId = `vela-deep-shadow-${uid}`
+  const glowBlurId = `vela-glow-blur-${uid}`
 
   const defaultTheme = COLOR_THEMES.lagoon
 
@@ -112,7 +112,7 @@ export default function AuraLogo({
       data-logo-amoled={!isLight && isAmoled ? "true" : undefined}
       style={styleOverrides}
       className={`shrink-0 transition-transform duration-200 group-hover:scale-105 ${className}`}
-      aria-label="AuraPDF Logo"
+      aria-label="Vela PDF Logo"
     >
       <defs>
         {/* Outer Squircle Gradient */}
@@ -212,7 +212,7 @@ export default function AuraLogo({
         filter={`url(#${glowBlurId})`}
       />
 
-      {/* Docs Deck */}
+      {/* Folded-page / sail sheet stack */}
       <g transform="rotate(-6 50 50) translate(50, 50) scale(1.03) translate(-50, -50)">
         {/* Back Sheet */}
         <g transform="rotate(-13 50 53)">
@@ -252,16 +252,16 @@ export default function AuraLogo({
           />
         </g>
 
-        {/* Front Sheet */}
+        {/* Front Sheet with crisp folded sail corner */}
         <g transform="rotate(3 52 52)" filter={`url(#${deepShadowId})`}>
           <path
-            d="M 35.5 17 L 62 17 L 76.5 31.5 L 76.5 70 C 76.5 73.5, 73.5 76.5, 70 76.5 L 35.5 76.5 C 32 76.5, 29 73.5, 29 70 L 29 23.5 C 29 20, 32 17, 35.5 17 Z"
+            d="M 35.5 17 L 60.5 17 L 76.5 33 L 76.5 70 C 76.5 73.5, 73.5 76.5, 70 76.5 L 35.5 76.5 C 32 76.5, 29 73.5, 29 70 L 29 23.5 C 29 20, 32 17, 35.5 17 Z"
             fill={`url(#${frontId})`}
             stroke="var(--logo-doc-border, transparent)"
             strokeWidth={isLight ? "1.5" : "0.6"}
           />
           <path
-            d="M 62 17 L 76.5 31.5 L 66.5 31.5 C 64 31.5, 62 29.5, 62 27 Z"
+            d="M 60.5 17 L 76.5 33 L 65.5 33 C 62.7 33, 60.5 30.8, 60.5 28 Z"
             fill="var(--primary, #34A39C)"
           />
           <rect x="37.5" y="40.5" width="28.5" height="4.8" rx="2.4" fill="var(--logo-doc-line-1, #0F172A)" />

@@ -1,9 +1,9 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "AuraPDF",
-  "mainBinaryName": "AuraPDF",
+  "productName": "Vela PDF",
+  "mainBinaryName": "VelaPDF",
   "version": "1.0.0",
-  "identifier": "com.aurapdf.desktop",
+  "identifier": "com.velapdf.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:8443",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "AuraPDF",
+        "title": "Vela PDF",
         "width": 1200,
         "height": 800,
         "minWidth": 640,
@@ -33,7 +33,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/rayyyzer/AuraPDF/releases/latest/download/latest.json"
+        "https://github.com/rayyyzer/vela-pdf/releases/latest/download/latest.json"
       ],
       "pubkey": ""
     }

@@ -2,8 +2,8 @@ import { NativePdfEngine } from "./pdf/engine"
 import { pointsToSmoothSvgPath } from "../components/reader/annotationGeometry"
 import { pdfBoxToViewport, pdfToViewport } from "../utils/coordinates"
 
-const PRINT_ROOT_ID = "aurapdf-print-root"
-const PRINT_STYLE_ID = "aurapdf-print-page-style"
+const PRINT_ROOT_ID = "velapdf-print-root"
+const PRINT_STYLE_ID = "velapdf-print-page-style"
 const MAX_PRINT_PIXEL_EDGE = 3600
 let activePrintCleanup: (() => void) | null = null
 
@@ -24,7 +24,7 @@ export interface PrintPagesOptions {
  * `window.print()` directly prints whatever chrome and one or two pages happen to be
  * mounted. Instead the requested pages are rendered at print DPI, composited with
  * vector annotations, and fitted cleanly onto `@page { margin: 0 }` sheets so Chromium
- * never stamps default date/"AuraPDF" headers over the document.
+ * never stamps default date/"Vela PDF" headers over the document.
  */
 export interface PrintableAnnotation {
   type: string
@@ -350,7 +350,7 @@ export async function printPages(
     else portraitCount += 1
 
     const sheet = document.createElement("div")
-    sheet.className = "aurapdf-print-page"
+    sheet.className = "velapdf-print-page"
     sheet.dataset.pageOrientation = isLandscapePage ? "landscape" : "portrait"
     const image = document.createElement("img")
     const { url, revoke } = await canvasToPrintUrl(canvas)
@@ -393,10 +393,10 @@ export async function printPages(
   ${
     hasMixedOrientations
       ? `
-  @page aurapdf-landscape { size: landscape; margin: 0 !important; }
-  @page aurapdf-portrait { size: portrait; margin: 0 !important; }
-  .aurapdf-print-page[data-page-orientation="landscape"] { page: aurapdf-landscape; }
-  .aurapdf-print-page[data-page-orientation="portrait"] { page: aurapdf-portrait; }
+  @page velapdf-landscape { size: landscape; margin: 0 !important; }
+  @page velapdf-portrait { size: portrait; margin: 0 !important; }
+  .velapdf-print-page[data-page-orientation="landscape"] { page: velapdf-landscape; }
+  .velapdf-print-page[data-page-orientation="portrait"] { page: velapdf-portrait; }
   `
       : ""
   }

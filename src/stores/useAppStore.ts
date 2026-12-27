@@ -5,34 +5,43 @@ import { resolveDocFolderId } from "../utils/documentMetadata"
 import { db } from "../services/db"
 import { getFileSize, isTauriContext } from "../services/tauri"
 
-function loadThemeMode(): ThemeMode {
+function readWithLegacyFallback(key: string, legacyKey: string): string | null {
   try {
-    const v = localStorage.getItem("aura:themeMode")
-    if (v === "light" || v === "dark" || v === "system") return v
+    const current = localStorage.getItem(key)
+    if (current !== null) return current
+    const legacy = localStorage.getItem(legacyKey)
+    if (legacy !== null) {
+      try {
+        localStorage.setItem(key, legacy)
+      } catch {}
+      return legacy
+    }
   } catch {}
+  return null
+}
+
+function loadThemeMode(): ThemeMode {
+  const v = readWithLegacyFallback("vela:themeMode", "aura:themeMode")
+  if (v === "light" || v === "dark" || v === "system") return v
   return "dark"
 }
 
 function loadColorTheme(): ColorTheme {
-  try {
-    const v = localStorage.getItem("aura:colorTheme")
-    if (v && v in COLOR_THEMES) return v as ColorTheme
-    if (v && v in LEGACY_COLOR_THEME_MAP) {
-      const migrated = LEGACY_COLOR_THEME_MAP[v]
-      try {
-        localStorage.setItem("aura:colorTheme", migrated)
-      } catch {}
-      return migrated
-    }
-  } catch {}
+  const v = readWithLegacyFallback("vela:colorTheme", "aura:colorTheme")
+  if (v && v in COLOR_THEMES) return v as ColorTheme
+  if (v && v in LEGACY_COLOR_THEME_MAP) {
+    const migrated = LEGACY_COLOR_THEME_MAP[v]
+    try {
+      localStorage.setItem("vela:colorTheme", migrated)
+    } catch {}
+    return migrated
+  }
   return "lagoon"
 }
 
 function loadPageAppearance(): PageAppearance {
-  try {
-    const v = localStorage.getItem("aura:pageAppearance")
-    if (v === "original" || v === "sepia" || v === "dark") return v
-  } catch {}
+  const v = readWithLegacyFallback("vela:pageAppearance", "aura:pageAppearance")
+  if (v === "original" || v === "sepia" || v === "dark") return v
   return "original"
 }
 
@@ -49,24 +58,24 @@ export function clampReaderSidebarWidth(width: number): number {
 }
 
 function loadReaderSidebarWidth(): number {
-  try {
-    const raw = localStorage.getItem("aura:readerSidebarWidth")
-    if (raw !== null) {
-      const parsed = Number(raw)
-      if (Number.isFinite(parsed)) {
-        return clampReaderSidebarWidth(parsed)
-      }
+  const raw = readWithLegacyFallback("vela:readerSidebarWidth", "aura:readerSidebarWidth")
+  if (raw !== null) {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed)) {
+      return clampReaderSidebarWidth(parsed)
     }
-  } catch {}
+  }
   return DEFAULT_READER_SIDEBAR_WIDTH
 }
 
-function loadBooleanSetting(key: string, defaultValue: boolean): boolean {
-  try {
-    const v = localStorage.getItem(key)
-    if (v === "true") return true
-    if (v === "false") return false
-  } catch {}
+function loadBooleanSetting(
+  key: string,
+  legacyKey: string,
+  defaultValue: boolean,
+): boolean {
+  const v = readWithLegacyFallback(key, legacyKey)
+  if (v === "true") return true
+  if (v === "false") return false
   return defaultValue
 }
 
@@ -120,12 +129,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   collapsed: false,
   themeMode: loadThemeMode(),
   colorTheme: loadColorTheme(),
-  amoled: loadBooleanSetting("aura:amoled", false),
+  amoled: loadBooleanSetting("vela:amoled", "aura:amoled", false),
   pageAppearance: loadPageAppearance(),
   readerSidebarWidth: loadReaderSidebarWidth(),
-  reopenLastSession: loadBooleanSetting("aura:reopenLastSession", true),
-  confirmBeforeDeleting: loadBooleanSetting("aura:confirmBeforeDeleting", true),
-  reduceMotion: loadBooleanSetting("aura:reduceMotion", false),
+  reopenLastSession: loadBooleanSetting("vela:reopenLastSession", "aura:reopenLastSession", true),
+  confirmBeforeDeleting: loadBooleanSetting("vela:confirmBeforeDeleting", "aura:confirmBeforeDeleting", true),
+  reduceMotion: loadBooleanSetting("vela:reduceMotion", "aura:reduceMotion", false),
   resumeToast: null,
   documents: [],
   folders: [],
@@ -133,45 +142,45 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCollapsed: (collapsed) => set({ collapsed }),
   setThemeMode: (themeMode) => {
     try {
-      localStorage.setItem("aura:themeMode", themeMode)
+      localStorage.setItem("vela:themeMode", themeMode)
     } catch {}
     set({ themeMode })
   },
   setColorTheme: (colorTheme) => {
     try {
-      localStorage.setItem("aura:colorTheme", colorTheme)
+      localStorage.setItem("vela:colorTheme", colorTheme)
     } catch {}
     set({ colorTheme })
   },
   setAmoled: (amoled) => {
     try {
-      localStorage.setItem("aura:amoled", String(amoled))
+      localStorage.setItem("vela:amoled", String(amoled))
     } catch {}
     set({ amoled })
   },
   setPageAppearance: (pageAppearance) => {
     try {
-      localStorage.setItem("aura:pageAppearance", pageAppearance)
+      localStorage.setItem("vela:pageAppearance", pageAppearance)
     } catch {}
     set({ pageAppearance })
   },
   setReaderSidebarWidth: (width) => {
     const clamped = clampReaderSidebarWidth(width)
     try {
-      localStorage.setItem("aura:readerSidebarWidth", String(clamped))
+      localStorage.setItem("vela:readerSidebarWidth", String(clamped))
     } catch {}
     set({ readerSidebarWidth: clamped })
   },
   setReopenLastSession: (reopenLastSession) => {
     try {
-      localStorage.setItem("aura:reopenLastSession", String(reopenLastSession))
+      localStorage.setItem("vela:reopenLastSession", String(reopenLastSession))
     } catch {}
     set({ reopenLastSession })
   },
   setConfirmBeforeDeleting: (confirmBeforeDeleting) => {
     try {
       localStorage.setItem(
-        "aura:confirmBeforeDeleting",
+        "vela:confirmBeforeDeleting",
         String(confirmBeforeDeleting),
       )
     } catch {}
@@ -179,7 +188,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   setReduceMotion: (reduceMotion) => {
     try {
-      localStorage.setItem("aura:reduceMotion", String(reduceMotion))
+      localStorage.setItem("vela:reduceMotion", String(reduceMotion))
     } catch {}
     set({ reduceMotion })
   },

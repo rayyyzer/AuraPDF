@@ -27,7 +27,7 @@ export class ErrorBoundary extends Component<Props, State> {
     this.setState({ errorInfo })
     try {
       localStorage.setItem(
-        "aura:lastCrash",
+        "vela:lastCrash",
         JSON.stringify({
           time: new Date().toISOString(),
           error: error.toString(),
@@ -46,6 +46,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   handleResetSession = async () => {
     try {
+      localStorage.removeItem("vela:lastCrash")
       localStorage.removeItem("aura:lastCrash")
       if (isTauriContext()) {
         await db.saveSession(0, [])
@@ -73,7 +74,7 @@ export class ErrorBoundary extends Component<Props, State> {
               Something went wrong
             </h2>
             <p className="text-xs text-muted-foreground mb-6 leading-relaxed">
-              AuraPDF encountered an unexpected error while rendering the workspace. You can reload or reset your active tabs to recover.
+              Vela PDF encountered an unexpected error while rendering the workspace. You can reload or reset your active tabs to recover.
             </p>
 
             {this.state.error && (

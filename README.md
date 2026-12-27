@@ -1,19 +1,19 @@
 <div align="center">
 
-<img src="./app-icon.png" alt="AuraPDF Logo" width="108" height="108" style="border-radius: 24px;" />
+<img src="./app-icon.png" alt="Vela PDF Logo" width="108" height="108" style="border-radius: 24px;" />
 
-# AuraPDF
+# Vela PDF
 
 **A calm, native PDF studio for Windows — built on Rust and PDFium.**
 
-[![Release](https://img.shields.io/github/v/release/rayyyzer/AuraPDF?color=34A39C&label=release&style=flat-square)](https://github.com/rayyyzer/AuraPDF/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B%20%7C%20x64-0E6A6C?style=flat-square)](https://github.com/rayyyzer/AuraPDF/releases/latest)
+[![Release](https://img.shields.io/github/v/release/rayyyzer/vela-pdf?color=34A39C&label=release&style=flat-square)](https://github.com/rayyyzer/vela-pdf/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B%20%7C%20x64-0E6A6C?style=flat-square)](https://github.com/rayyyzer/vela-pdf/releases/latest)
 [![Backend](https://img.shields.io/badge/engine-Rust%20%2B%20PDFium-152B33?style=flat-square)](https://pdfium.googlesource.com/pdfium/)
 [![Frontend](https://img.shields.io/badge/ui-Tauri%20v2%20%2B%20React%2019-21404A?style=flat-square)](https://tauri.app/)
-[![License](https://img.shields.io/badge/license-MIT%20%2F%20Vendored-1C3740?style=flat-square)](./THIRD_PARTY_NOTICES.md)
+[![License](https://img.shields.io/badge/license-MIT-1C3740?style=flat-square)](./LICENSE)
 
 <p align="center">
-  <a href="https://rayyyzer.github.io/AuraPDF/">Website</a> •
+  <a href="https://rayyyzer.github.io/vela-pdf/">Website</a> •
   <a href="#quick-install">Download</a> •
   <a href="#features">Features</a> •
   <a href="#shortcuts">Shortcuts</a> •
@@ -26,18 +26,18 @@
 </div>
 
 <p align="center">
-  <img src="./docs/images/dashboard-showcase.png" alt="AuraPDF Home Dashboard in Lagoon Dark theme" width="880" />
+  <img src="./docs/images/dashboard-showcase.png" alt="Vela PDF Home Dashboard in Lagoon Dark theme" width="880" />
 </p>
 
-## Why AuraPDF?
+## Why Vela PDF?
 
 Most PDF readers are either bloated subscription suites or sluggish browser wrappers that upload your files to someone else's server.
 
-**AuraPDF** stays small, fast, and strictly local:
+**Vela PDF** stays small, fast, and strictly local:
 - **100% Local & Offline**: No accounts, no telemetry, no cloud sync, and no external CDN or font requests. All typography (`Instrument Serif`, `Inter`, `JetBrains Mono`) is bundled locally under a strict CSP.
 - **Native PDFium + Rust**: Rendering, text extraction, full-text search, link parsing, form reading, and page manipulation run through Google's **PDFium** engine in Rust.
 - **Real PDF Output**: Annotations, ink strokes, highlights, and filled form fields write directly into portable PDF files that open cleanly in Acrobat, Edge, Preview, and Chrome.
-- **Single-Instance Windows Integration**: Opening PDFs from File Explorer hands them off to the running AuraPDF window as new tabs over authenticated loopback IPC.
+- **Single-Instance Windows Integration**: Opening PDFs from File Explorer hands them off to the running Vela PDF window as new tabs over authenticated loopback IPC.
 
 ---
 
@@ -50,7 +50,7 @@ Most PDF readers are either bloated subscription suites or sluggish browser wrap
 - **Links, History & Password Unlock**: Clickable internal and validated external hyperlinks, per-document Back/Forward history (`Alt+Left` / `Alt+Right`), and inline in-memory unlock for encrypted PDFs (passwords are never logged or saved to SQLite).
 
 <p align="center">
-  <img src="./docs/images/reader-showcase.png" alt="AuraPDF Reader with Pages thumbnail sidebar and floating controls" width="880" />
+  <img src="./docs/images/reader-showcase.png" alt="Vela PDF Reader with Pages thumbnail sidebar and floating controls" width="880" />
 </p>
 
 ### Library & Selection Mode
@@ -59,7 +59,7 @@ Most PDF readers are either bloated subscription suites or sluggish browser wrap
 - **Floating Action Dock**: Batch Favorite/Unfavorite, Move to folder, Create Folder from Selection, or Delete from a single elevated bottom dock (`Esc` clears cleanly).
 
 <p align="center">
-  <img src="./docs/images/library-showcase.png" alt="AuraPDF Library Grid with Selection Mode action dock" width="880" />
+  <img src="./docs/images/library-showcase.png" alt="Vela PDF Library Grid with Selection Mode action dock" width="880" />
 </p>
 
 ### Vector Annotations & Print Preview
@@ -68,9 +68,9 @@ Most PDF readers are either bloated subscription suites or sluggish browser wrap
 - **Dedicated Print Engine**: Live sheet preview with page ranges (`1-5, 8, 11-13`), orientation options, and composited annotations sent straight to the Windows print spooler.
 
 <p align="center">
-  <img src="./docs/images/annotations-showcase.png" alt="AuraPDF Annotation tools with highlight, ink, and sticky note" width="430" />
+  <img src="./docs/images/annotations-showcase.png" alt="Vela PDF Annotation tools with highlight, ink, and sticky note" width="430" />
   &nbsp;&nbsp;
-  <img src="./docs/images/print-showcase.png" alt="AuraPDF Print Preview modal" width="430" />
+  <img src="./docs/images/print-showcase.png" alt="Vela PDF Print Preview modal" width="430" />
 </p>
 
 ### Hybrid Local OCR
@@ -84,22 +84,22 @@ Four color themes paired with **Dark**, **True AMOLED**, and **Light** modes —
 - **Garnet** — Dark `#160B0E` / `#D8697F`, Light `#F8EEF0` / `#93203B`
 
 <p align="center">
-  <img src="./docs/images/themes-light.png" alt="AuraPDF Lagoon Light theme on Home Dashboard" width="880" />
+  <img src="./docs/images/themes-light.png" alt="Vela PDF Lagoon Light theme on Home Dashboard" width="880" />
 </p>
 
 ---
 
 ## Quick Install
 
-Download the **v1.0.0** installer for Windows 10/11 (64-bit) — or visit the [AuraPDF website](https://rayyyzer.github.io/AuraPDF/):
+Download the **v1.0.0** installer for Windows 10/11 (64-bit) — or visit the [Vela PDF website](https://rayyyzer.github.io/vela-pdf/):
 
-* **[Download Setup (.exe)](https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64-setup.exe)** — Standalone NSIS installer (22.1 MB)
-* **[Download Enterprise (.msi)](https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64_en-US.msi)** — WiX Windows Installer package (29.7 MB)
+* **[Download Setup (.exe)](https://github.com/rayyyzer/vela-pdf/releases/latest/download/VelaPDF_1.0.0_x64-setup.exe)** — Standalone NSIS installer (22.1 MB)
+* **[Download Enterprise (.msi)](https://github.com/rayyyzer/vela-pdf/releases/latest/download/VelaPDF_1.0.0_x64_en-US.msi)** — WiX Windows Installer package (29.7 MB)
 
-Verify downloads against `SHA256SUMS.txt` attached to the [GitHub Release](https://github.com/rayyyzer/AuraPDF/releases/latest).
+Verify downloads against `SHA256SUMS.txt` attached to the [GitHub Release](https://github.com/rayyyzer/vela-pdf/releases/latest).
 
 > **Note on Windows SmartScreen**:  
-> AuraPDF is currently unsigned. If Windows shows *"Windows protected your PC"* on first launch, click **More info → Run anyway**.
+> Vela PDF is currently unsigned. If Windows shows *"Windows protected your PC"* on first launch, click **More info → Run anyway**.
 
 ---
 
@@ -131,9 +131,10 @@ Verify downloads against `SHA256SUMS.txt` attached to the [GitHub Release](https
 ## Architecture
 
 ```
-AuraPDF/
+vela-pdf/
 ├── docs/                          # GitHub Pages landing site, offline fonts & v1.0 screenshots
 ├── src/                           # Frontend (React 19, TypeScript, Tailwind CSS v4)
+│   ├── components/VelaLogo.tsx    # Live theme-reactive folded-page emblem
 │   ├── components/library/        # Home, Library, Search, Folders, FolderDialog
 │   ├── components/reader/         # PdfReader, ContinuousView, PageCard, SvgAnnotationLayer,
 │   │                              # FormFieldLayer, LinkOverlayLayer, PageOrganizerModal,
@@ -168,8 +169,8 @@ AuraPDF/
 
 ### Steps
 ```powershell
-git clone https://github.com/rayyyzer/AuraPDF.git
-cd AuraPDF
+git clone https://github.com/rayyyzer/vela-pdf.git
+cd vela-pdf
 
 pnpm install
 pnpm tauri dev          # Development mode with hot reload
@@ -188,4 +189,4 @@ Installers are written to `src-tauri/target/release/bundle/nsis/` and `src-tauri
 
 ## Licenses & Third-Party Notices
 
-AuraPDF is open-source software. Bundled third-party libraries (PDFium, Tesseract OCR, Leptonica, MinGW runtime, and image codecs) are documented in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and [`src-tauri/bin/LICENSES/MANIFEST.md`](./src-tauri/bin/LICENSES/MANIFEST.md). Canonical license texts ship inside every release package.
+Vela PDF is released under the [MIT License](./LICENSE). Bundled third-party libraries (PDFium, Tesseract OCR, Leptonica, MinGW runtime, and image codecs) are documented in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and [`src-tauri/bin/LICENSES/MANIFEST.md`](./src-tauri/bin/LICENSES/MANIFEST.md). Canonical license texts ship inside every release package.

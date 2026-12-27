@@ -86,9 +86,21 @@ jobs:
       - name: Build installers
         run: pnpm tauri build
 
-      - name: Checksum
+      - name: Normalize installer filenames & checksum
         shell: pwsh
         run: |
+          Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | ForEach-Object {
+            if ($_.Name -like "Vela PDF_*") {
+              $newName = $_.Name -replace "^Vela PDF_", "VelaPDF_"
+              Move-Item -LiteralPath $_.FullName -Destination (Join-Path $_.DirectoryName $newName) -Force
+            }
+          }
+          Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | ForEach-Object {
+            if ($_.Name -like "Vela PDF_*") {
+              $newName = $_.Name -replace "^Vela PDF_", "VelaPDF_"
+              Move-Item -LiteralPath $_.FullName -Destination (Join-Path $_.DirectoryName $newName) -Force
+            }
+          }
           $files = @(
             Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
             Get-ChildItem src-tauri/target/release/bundle/msi/*.msi
@@ -102,7 +114,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: aurapdf-windows
+          name: velapdf-windows
           path: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
             src-tauri/target/release/bundle/msi/*.msi
@@ -113,7 +125,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: AuraPDF ${{ github.ref_name }}
+          name: Vela PDF ${{ github.ref_name }}
           make_latest: "true"
           files: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
@@ -132,7 +144,7 @@ jobs:
             - **Hybrid Local OCR:** Native Windows Media OCR corroborated with bundled Tesseract 5.
             - **Library & Selection Mode:** Click-to-select mode with `Shift+Click` ranges, `Ctrl+A`, global `Ctrl+K` Search, and an elevated floating action dock.
             - **Editorial Theme System:** Lagoon, Mirage, Twilight, and Garnet across Dark, True AMOLED, and Light modes, plus Original, Sepia, and Dark Page PDF paper surfaces.
-            - **Windows Integration:** Authenticated loopback single-instance tab handoff, native `ShellExecuteW` URI handling, aligned AUMID (`com.aurapdf.desktop`), and mixed-DPI multi-monitor window state persistence.
+            - **Windows Integration:** Authenticated loopback single-instance tab handoff, native `ShellExecuteW` URI handling, aligned AUMID (`com.velapdf.desktop`), and mixed-DPI multi-monitor window state persistence.
 
             ### Known limitations
             - Saving/exporting a filled form or annotated copy from a password-protected PDF writes an unencrypted copy via PDFium (keeping the original encrypted file untouched).

@@ -18,7 +18,7 @@ if (!fs.existsSync(SCREENSHOT_DIR)) {
 }
 
 async function runE2eSuite() {
-  console.log("=== AuraPDF Automated End-to-End Comprehensive Feature Test ===")
+  console.log("=== Vela PDF Automated End-to-End Comprehensive Feature Test ===")
   const TEST_PORT = 9445
   const BASE_URL = `http://localhost:${TEST_PORT}`
 
@@ -65,7 +65,7 @@ async function runE2eSuite() {
   })
 
   try {
-    console.log("[2/6] Loading AuraPDF in browser...")
+    console.log("[2/6] Loading Vela PDF in browser...")
     await page.goto(BASE_URL, { waitUntil: "networkidle", timeout: 15000 })
     await page.waitForTimeout(1000)
 
@@ -75,7 +75,7 @@ async function runE2eSuite() {
 
     // Verify Title & Logo
     const logoTitle = await page.textContent("aside")
-    console.log("✓ Sidebar branding present:", logoTitle?.includes("Aura") ? "PASS" : "FAIL")
+    console.log("✓ Sidebar branding present:", logoTitle?.includes("Vela") ? "PASS" : "FAIL")
 
     // Test Nav: Go to Library
     console.log("[3/6] Testing Navigation & Library Views...")
@@ -114,7 +114,7 @@ async function runE2eSuite() {
     await page.waitForTimeout(400)
     const searchInput = page.locator("input[placeholder*='Search']").first()
     if (await searchInput.isVisible()) {
-      await searchInput.fill("AuraPDF")
+      await searchInput.fill("Vela PDF")
       await page.waitForTimeout(500)
       await page.screenshot({ path: path.join(SCREENSHOT_DIR, "06_library_search.png") })
       console.log("✓ Library search query verified. Screenshot: 06_library_search.png")
@@ -194,7 +194,7 @@ async function runE2eSuite() {
       await page.waitForTimeout(400)
       const docSearchInput = page.locator("input[placeholder*='Find in document'], input[placeholder*='Search']").first()
       if (await docSearchInput.isVisible()) {
-        await docSearchInput.fill("AuraPDF")
+        await docSearchInput.fill("Vela PDF")
         await page.waitForTimeout(500)
         await page.screenshot({ path: path.join(SCREENSHOT_DIR, "10_find_in_document.png") })
         console.log("✓ In-Document Search Bar verified. Screenshot: 10_find_in_document.png")

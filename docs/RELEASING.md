@@ -1,4 +1,4 @@
-# Releasing AuraPDF
+# Releasing Vela PDF
 
 Everything here is free except the optional code-signing certificate.
 
@@ -7,7 +7,7 @@ Everything here is free except the optional code-signing certificate.
 ## 0. Before every release
 
 ```powershell
-cd D:\Projects\AuraPDF
+cd vela-pdf
 pnpm typecheck          # must print nothing
 pnpm test:rs            # must be all green
 pnpm test:selection     # 10 checks
@@ -38,7 +38,7 @@ Then rebuild — the installer filename carries the version.
 ## 2. Checksum and scan (required while unsigned)
 
 ```powershell
-Get-FileHash .\src-tauri\target\release\bundle\nsis\AuraPDF_1.0.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\src-tauri\target\release\bundle\nsis\VelaPDF_1.0.0_x64-setup.exe -Algorithm SHA256
 ```
 
 Upload the `.exe` to <https://www.virustotal.com>, publish the report link in the release
@@ -85,7 +85,7 @@ Click **More info → Run anyway**. It is a one-time prompt.
 
 ## 5. Clean-machine test (do this before every public release)
 
-On a machine that has never run AuraPDF, with no developer tools installed:
+On a machine that has never run Vela PDF, with no developer tools installed:
 
 1. Install and launch.
 2. Open a **scanned** PDF with small print. Select text, copy, paste into Notepad. **Does it
@@ -99,8 +99,8 @@ On a machine that has never run AuraPDF, with no developer tools installed:
 7. ⋯ → **Print…** — does the sheet appear with a preview, and does Print produce a correct page?
 8. Drag a sticky note, reload, confirm it stayed.
 9. Erase a stroke.
-10. `%LOCALAPPDATA%\com.aurapdf.desktop\logs\aurapdf.log` exists and has lines.
-11. `%APPDATA%\com.aurapdf.desktop\aurapdf.db.bak` exists.
+10. `%LOCALAPPDATA%\com.velapdf.desktop\logs\velapdf.log` exists and has lines.
+11. `%APPDATA%\com.velapdf.desktop\velapdf.db.bak` exists.
 12. Uninstall — does it remove the app cleanly? (The library database is meant to survive.)
 
 ---
@@ -111,7 +111,7 @@ Generating the keypair costs nothing — it is unrelated to a Windows code-signi
 certificate.
 
 ```powershell
-pnpm tauri signer generate --write-keys "$env:USERPROFILE\.tauri\aurapdf.key"
+pnpm tauri signer generate --write-keys "$env:USERPROFILE\.tauri\velapdf.key"
 ```
 
 - Public key → `tauri.conf.json` → `plugins.updater.pubkey`

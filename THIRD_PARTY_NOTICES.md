@@ -1,6 +1,6 @@
-# Third-party components bundled with AuraPDF
+# Third-party components bundled with Vela PDF
 
-AuraPDF ships two native runtimes under `src-tauri/bin/`, copied verbatim into the
+Vela PDF ships two native runtimes under `src-tauri/bin/`, copied verbatim into the
 installer. Nothing is patched or recompiled.
 
 This file is an **inventory**. It states what is shipped and which upstream project each

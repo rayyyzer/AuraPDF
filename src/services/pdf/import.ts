@@ -162,7 +162,7 @@ export async function openPdfFilesDirect(
 
 /**
  * Workflow B: Add to Library
- * Explicitly imports PDFs into AuraPDF's persistent Library.
+ * Explicitly imports PDFs into Vela PDF's persistent Library.
  * Promotes any previously opened transient document (`inLibrary === false`) to `inLibrary: true`
  * without creating duplicate database records.
  */
