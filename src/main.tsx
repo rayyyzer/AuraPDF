@@ -2,6 +2,17 @@ import React from "react"
 import ReactDOM from "react-dom/client"
 import App from "./App"
 import { ErrorBoundary } from "./components/ErrorBoundary"
+import { applyTheme } from "./theme"
+import { useAppStore } from "./stores/useAppStore"
+import "@fontsource/inter/300.css"
+import "@fontsource/inter/400.css"
+import "@fontsource/inter/500.css"
+import "@fontsource/inter/600.css"
+import "@fontsource/inter/700.css"
+import "@fontsource/instrument-serif/400.css"
+import "@fontsource/instrument-serif/400-italic.css"
+import "@fontsource/jetbrains-mono/400.css"
+import "@fontsource/jetbrains-mono/500.css"
 import "./index.css"
 
 window.addEventListener("error", (event) => {
@@ -57,6 +68,9 @@ window.addEventListener(
   },
   { capture: true },
 )
+
+const { themeMode, colorTheme, amoled } = useAppStore.getState()
+applyTheme(themeMode, colorTheme, amoled, { animate: false })
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

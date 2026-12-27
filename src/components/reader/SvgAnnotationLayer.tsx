@@ -9,6 +9,7 @@ import {
   PEN_PALETTE,
 } from "../../stores/useAnnotationStore"
 import { pdfToViewport, viewportToPdf } from "../../utils/coordinates"
+import { useAppStore } from "../../stores/useAppStore"
 import { TrashIcon, XIcon } from "../../icons"
 export { ERASER_CURSOR_CSS } from "./annotationGeometry"
 import {
@@ -30,12 +31,56 @@ interface Props {
   activeTool: string
 }
 
+function parseRgbComponents(color: string): [number, number, number] | null {
+  const trimmed = color.trim().toLowerCase()
+  if (trimmed.startsWith("#")) {
+    const hex = trimmed.slice(1)
+    if (hex.length === 3) {
+      const r = parseInt(hex[0] + hex[0], 16)
+      const g = parseInt(hex[1] + hex[1], 16)
+      const b = parseInt(hex[2] + hex[2], 16)
+      return Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)
+        ? null
+        : [r, g, b]
+    }
+    if (hex.length === 6) {
+      const r = parseInt(hex.slice(0, 2), 16)
+      const g = parseInt(hex.slice(2, 4), 16)
+      const b = parseInt(hex.slice(4, 6), 16)
+      return Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)
+        ? null
+        : [r, g, b]
+    }
+    return null
+  }
+  const rgbMatch = trimmed.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/)
+  if (rgbMatch) {
+    return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])]
+  }
+  return null
+}
+
+function resolveStrokeColorForSurface(
+  color: string | undefined,
+  isDarkPage: boolean,
+): string {
+  const resolved = color || "#18181b"
+  if (!isDarkPage) return resolved
+  const rgb = parseRgbComponents(resolved)
+  if (!rgb) return resolved
+  const luminance =
+    (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
+  return luminance < 0.22 ? "#E2E8F0" : resolved
+}
+
 export function SvgAnnotationLayer({
   docId,
   page,
   viewport,
   activeTool,
 }: Props) {
+  const pageAppearance = useAppStore((state) => state.pageAppearance)
+  const isDarkPage = pageAppearance === "dark"
   const selector = useMemo(
     () => selectAnnotationsForPage(docId, page),
     [docId, page],
@@ -756,14 +801,14 @@ export function SvgAnnotationLayer({
             style={{
               pointerEvents: "none",
               cursor: isEraser ? ERASER_CURSOR_CSS : "default",
-              mixBlendMode: "multiply",
+              mixBlendMode: isDarkPage ? "screen" : "multiply",
             }}
           >
             <path
               d={pathData}
               fill="none"
               stroke={markerColor}
-              opacity={0.42}
+              opacity={isDarkPage ? 0.34 : 0.42}
               strokeWidth={sw}
               strokeLinecap="butt"
               strokeLinejoin="round"
@@ -780,7 +825,7 @@ export function SvgAnnotationLayer({
           style={{
             pointerEvents: "none",
             cursor: isEraser ? ERASER_CURSOR_CSS : "default",
-            mixBlendMode: "multiply",
+            mixBlendMode: isDarkPage ? "screen" : "multiply",
           }}
         >
           {renderedRects.map((rect, index) => {
@@ -803,7 +848,7 @@ export function SvgAnnotationLayer({
                 height={rh}
                 rx={2.5}
                 fill={markerColor}
-                opacity={0.42}
+                opacity={isDarkPage ? 0.34 : 0.42}
                 style={{ pointerEvents: "none" }}
               />
             )
@@ -818,12 +863,16 @@ export function SvgAnnotationLayer({
         return { x, y }
       })
       const pathData = pointsToSmoothSvgPath(vpPoints)
+      const strokeColor = resolveStrokeColorForSurface(
+        annotation.color,
+        isDarkPage,
+      )
       return (
         <path
           key={annotation.id}
           d={pathData}
           fill="none"
-          stroke={annotation.color}
+          stroke={strokeColor}
           strokeWidth={
             (annotation.strokeWidth + (isSelected ? 1.2 : 0)) *
             (viewport.scale || 1)
@@ -855,6 +904,10 @@ export function SvgAnnotationLayer({
       const width = Math.abs(x2 - x1)
       const height = Math.abs(y2 - y1)
       const sw = annotation.strokeWidth * (viewport.scale || 1)
+      const strokeColor = resolveStrokeColorForSurface(
+        annotation.color,
+        isDarkPage,
+      )
 
       if (annotation.shapeType === "circle") {
         return (
@@ -865,7 +918,7 @@ export function SvgAnnotationLayer({
             rx={Math.max(2, width / 2)}
             ry={Math.max(2, height / 2)}
             fill={annotation.fillColor || "none"}
-            stroke={annotation.color}
+            stroke={strokeColor}
             strokeDasharray={isSelected ? "4 2" : undefined}
             strokeWidth={sw}
             onClick={clickHandler}
@@ -885,7 +938,7 @@ export function SvgAnnotationLayer({
             y1={y1}
             x2={x2}
             y2={y2}
-            stroke={annotation.color}
+            stroke={strokeColor}
             strokeDasharray={isSelected ? "4 2" : undefined}
             strokeWidth={sw}
             strokeLinecap="round"
@@ -907,7 +960,7 @@ export function SvgAnnotationLayer({
           height={height}
           rx={2}
           fill={annotation.fillColor || "none"}
-          stroke={annotation.color}
+          stroke={strokeColor}
           strokeDasharray={isSelected ? "4 2" : undefined}
           strokeWidth={sw}
           onClick={clickHandler}
@@ -938,8 +991,20 @@ export function SvgAnnotationLayer({
             y={y}
             width={width}
             height={height}
-            fill="rgba(255,253,248,0.82)"
-            stroke={isSelected ? "var(--primary)" : "rgba(40,38,34,0.35)"}
+            fill={
+              isDarkPage
+                ? "rgba(30,36,48,0.92)"
+                : pageAppearance === "sepia"
+                  ? "rgba(250,244,232,0.92)"
+                  : "rgba(255,253,248,0.88)"
+            }
+            stroke={
+              isSelected
+                ? "var(--primary)"
+                : isDarkPage
+                  ? "rgba(148,163,184,0.35)"
+                  : "rgba(40,38,34,0.35)"
+            }
             strokeWidth={isSelected ? 2 : 1}
             rx={3}
           />
@@ -948,7 +1013,7 @@ export function SvgAnnotationLayer({
               key={index}
               x={x + 8 * scale}
               y={y + (20 + index * 18) * scale}
-              fill={annotation.color}
+              fill={resolveStrokeColorForSurface(annotation.color, isDarkPage)}
               fontSize={annotation.fontSize * scale}
             >
               {line}
@@ -1089,6 +1154,10 @@ export function SvgAnnotationLayer({
             const strikeY = y + height * 0.52
             const lineY =
               annotation.type === "underline" ? underlineY : strikeY
+            const strokeColor = resolveStrokeColorForSurface(
+              annotation.color,
+              isDarkPage,
+            )
 
             return (
               <g key={index}>
@@ -1097,7 +1166,7 @@ export function SvgAnnotationLayer({
                   x2={Math.round(x + width) + 0.5}
                   y1={Math.round(lineY) + 0.5}
                   y2={Math.round(lineY) + 0.5}
-                  stroke={annotation.color}
+                  stroke={strokeColor}
                   strokeLinecap="round"
                   strokeWidth={strokeW}
                   style={{ pointerEvents: "none" }}
@@ -1136,6 +1205,10 @@ export function SvgAnnotationLayer({
     const width = Math.abs(x2 - x1)
     const height = Math.abs(y2 - y1)
     const sw = toolSettings.shapeWidth * (viewport.scale || 1)
+    const previewShapeStroke = resolveStrokeColorForSurface(
+      toolSettings.shapeColor,
+      isDarkPage,
+    )
 
     if (toolSettings.shapeType === "circle") {
       return (
@@ -1145,7 +1218,7 @@ export function SvgAnnotationLayer({
           rx={Math.max(1, width / 2)}
           ry={Math.max(1, height / 2)}
           fill="none"
-          stroke={toolSettings.shapeColor}
+          stroke={previewShapeStroke}
           strokeWidth={sw}
           strokeDasharray="4 2"
           pointerEvents="none"
@@ -1159,7 +1232,7 @@ export function SvgAnnotationLayer({
           y1={y1}
           x2={x2}
           y2={y2}
-          stroke={toolSettings.shapeColor}
+          stroke={previewShapeStroke}
           strokeWidth={sw}
           strokeDasharray="4 2"
           strokeLinecap="round"
@@ -1175,7 +1248,7 @@ export function SvgAnnotationLayer({
         height={height}
         rx={2}
         fill="none"
-        stroke={toolSettings.shapeColor}
+        stroke={previewShapeStroke}
         strokeWidth={sw}
         strokeDasharray="4 2"
         pointerEvents="none"
@@ -1257,9 +1330,11 @@ export function SvgAnnotationLayer({
           stroke={
             activeTool === "highlight"
               ? toolSettings.highlightColor
-              : toolSettings.penColor
+              : resolveStrokeColorForSurface(toolSettings.penColor, isDarkPage)
           }
-          opacity={activeTool === "highlight" ? 0.42 : 1}
+          opacity={
+            activeTool === "highlight" ? (isDarkPage ? 0.34 : 0.42) : 1
+          }
           strokeWidth={
             (activeTool === "highlight"
               ? toolSettings.highlightWidth
@@ -1269,7 +1344,7 @@ export function SvgAnnotationLayer({
           strokeLinejoin="round"
           style={
             activeTool === "highlight"
-              ? { mixBlendMode: "multiply" }
+              ? { mixBlendMode: isDarkPage ? "screen" : "multiply" }
               : undefined
           }
           pointerEvents="none"
@@ -1431,7 +1506,7 @@ export function SvgAnnotationLayer({
                     <TrashIcon size={11} /> Delete
                   </button>
                 ) : (
-                  <span className="text-[10px] text-muted-foreground">
+                  <span className="text-[11px] text-muted-foreground">
                     Ctrl+Enter to save
                   </span>
                 )}

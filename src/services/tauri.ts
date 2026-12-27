@@ -52,7 +52,7 @@ export async function getFileVersion(path: string): Promise<FileVersion | null> 
   }
 }
 
-export async function inspectPdfPath(path: string): Promise<ValidatedPdfFile> {
+async function inspectPdfPath(path: string): Promise<ValidatedPdfFile> {
   if (!isTauriContext()) {
     const name = path.split(/[\\/]/).pop() || "Document.pdf"
     return { path, name, size: 0 }

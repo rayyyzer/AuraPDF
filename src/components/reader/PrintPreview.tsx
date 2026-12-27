@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react"
+import type { PrintOrientation } from "../../services/print"
+import { ChevronLeftIcon, ChevronRightIcon, PrinterIcon, XIcon } from "../../icons"
 
 /**
  * In-app print surface.
  *
- * Pressing Print used to drop the operating system's print preview straight onto the app
- * with no context, which read as a rendering bug. This sheet is the app's own page: choose
- * the range, see what will come out, then hand off to the system dialog only on confirm.
+ * Pressing Print lets the user pick page range, orientation, and annotation inclusion,
+ * preview the exact sheet aspect & composited annotations, and hand off cleanly to
+ * the system dialog without underlying canvas flicker.
  */
 export default function PrintPreview({
   docId,
@@ -20,15 +22,30 @@ export default function PrintPreview({
   docName: string
   pageCount: number
   currentPage: number
-  renderPreview: (pageIndex: number, scale: number) => Promise<string | null>
+  renderPreview: (
+    pageIndex: number,
+    scale: number,
+    includeAnnotations?: boolean,
+  ) => Promise<string | null>
   onClose: () => void
-  onPrint: (pages: number[], includeAnnotations: boolean) => Promise<void> | void
+  onPrint: (
+    pages: number[],
+    includeAnnotations: boolean,
+    orientation: PrintOrientation,
+    onAfterPrint?: () => void,
+  ) => Promise<void> | void
 }) {
   const [scope, setScope] = useState<"all" | "current" | "range">("all")
   const [rangeFrom, setRangeFrom] = useState(String(currentPage))
   const [rangeTo, setRangeTo] = useState(String(pageCount))
+  const [orientation, setOrientation] = useState<PrintOrientation>("auto")
   const [includeAnnotations, setIncludeAnnotations] = useState(true)
+  const [previewIdx, setPreviewIdx] = useState(0)
   const [preview, setPreview] = useState<string | null>(null)
+  const [previewDims, setPreviewDims] = useState<{
+    width: number
+    height: number
+  } | null>(null)
   const [busy, setBusy] = useState(false)
   const requestRef = useRef(0)
 
@@ -48,13 +65,18 @@ export default function PrintPreview({
     return Array.from({ length: pageCount }, (_, index) => index)
   }, [scope, currentPage, pageCount, rangeFrom, rangeTo])
 
-  const firstPage = pages[0] ?? 0
+  const clampedPreviewPos = Math.min(previewIdx, Math.max(0, pages.length - 1))
+  const activePreviewPage = pages[clampedPreviewPos] ?? 0
+
+  useEffect(() => {
+    setPreviewIdx(0)
+  }, [scope, rangeFrom, rangeTo])
 
   useEffect(() => {
     const token = ++requestRef.current
     let cancelled = false
     setPreview(null)
-    void renderPreview(firstPage, 1.2)
+    void renderPreview(activePreviewPage, 1.3, includeAnnotations)
       .then((url) => {
         if (!cancelled && token === requestRef.current) setPreview(url)
       })
@@ -62,7 +84,7 @@ export default function PrintPreview({
     return () => {
       cancelled = true
     }
-  }, [docId, firstPage, renderPreview])
+  }, [docId, activePreviewPage, includeAnnotations, renderPreview])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -75,54 +97,90 @@ export default function PrintPreview({
     return () => document.removeEventListener("keydown", onKeyDown, true)
   }, [onClose])
 
+  const effectivePreviewOrientation: "portrait" | "landscape" = useMemo(() => {
+    if (orientation === "landscape") return "landscape"
+    if (orientation === "portrait") return "portrait"
+    if (previewDims && previewDims.width > previewDims.height) return "landscape"
+    return "portrait"
+  }, [orientation, previewDims])
+
+  const previewAspectRatio = useMemo(() => {
+    if (previewDims && previewDims.width > 0 && previewDims.height > 0) {
+      const natural = previewDims.width / previewDims.height
+      if (orientation === "landscape" && natural < 1) return 1 / natural
+      if (orientation === "portrait" && natural > 1) return 1 / natural
+      return natural
+    }
+    return effectivePreviewOrientation === "landscape" ? 297 / 210 : 210 / 297
+  }, [previewDims, orientation, effectivePreviewOrientation])
+
   const handlePrint = async () => {
     if (pages.length === 0) return
     setBusy(true)
+    let closedByAfterPrint = false
     try {
-      await onPrint(pages, includeAnnotations)
-      onClose()
+      await onPrint(pages, includeAnnotations, orientation, () => {
+        closedByAfterPrint = true
+        onClose()
+      })
     } finally {
-      setBusy(false)
+      window.setTimeout(() => {
+        setBusy(false)
+        if (!closedByAfterPrint) {
+          onClose()
+        }
+      }, 250)
     }
   }
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 px-4 backdrop-fade"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 backdrop-blur-[2px] px-4 backdrop-fade"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="Print"
     >
       <div
-        className="flex h-[min(84vh,720px)] w-[min(1040px,94vw)] overflow-hidden rounded-2xl border border-border bg-card shadow-2xl modal-pop"
+        className="flex h-[min(86vh,700px)] w-[min(980px,94vw)] overflow-hidden rounded-2xl border border-border bg-card shadow-2xl modal-pop"
         onClick={(event) => event.stopPropagation()}
       >
-        {/* Options */}
-        <div className="flex w-[300px] shrink-0 flex-col border-r border-border/70">
-          <div className="border-b border-border/70 px-5 py-4">
-            <h2 className="text-[15px] font-semibold text-foreground">Print</h2>
-            <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-              {docName}
-            </p>
+        {/* Left Options Column */}
+        <div className="flex w-[290px] shrink-0 flex-col border-r border-border/70">
+          <div className="flex items-center justify-between border-b border-border/70 px-5 py-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <PrinterIcon size={15} className="text-primary shrink-0" />
+                <h2 className="text-[14px] font-semibold text-foreground">
+                  Print
+                </h2>
+              </div>
+              <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                {docName}
+              </p>
+            </div>
           </div>
 
-          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4">
+            {/* Page Range */}
             <div>
-              <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.07em] text-muted-foreground/75">
                 Pages
               </p>
               <div className="space-y-1">
                 {[
                   { id: "all" as const, label: `All pages (${pageCount})` },
-                  { id: "current" as const, label: `Current page (${currentPage})` },
+                  {
+                    id: "current" as const,
+                    label: `Current page (${currentPage})`,
+                  },
                   { id: "range" as const, label: "Custom range" },
                 ].map((option) => (
                   <label
                     key={option.id}
-                    className={`flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-[12px] transition-colors ${
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors ${
                       scope === option.id
-                        ? "bg-primary/10 text-foreground"
+                        ? "bg-primary/10 font-medium text-foreground"
                         : "text-muted-foreground hover:bg-muted"
                     }`}
                   >
@@ -139,14 +197,14 @@ export default function PrintPreview({
               </div>
 
               {scope === "range" && (
-                <div className="mt-2 flex items-center gap-2 pl-6">
+                <div className="mt-2 flex items-center gap-2 pl-2">
                   <input
                     type="number"
                     min={1}
                     max={pageCount}
                     value={rangeFrom}
                     onChange={(event) => setRangeFrom(event.target.value)}
-                    className="w-16 rounded-md border border-border bg-background px-2 py-1 text-[12px] text-foreground"
+                    className="w-16 rounded-md border border-border bg-background px-2 py-1 text-[12px] text-foreground tabular-nums"
                     aria-label="From page"
                   />
                   <span className="text-[11px] text-muted-foreground">to</span>
@@ -156,74 +214,171 @@ export default function PrintPreview({
                     max={pageCount}
                     value={rangeTo}
                     onChange={(event) => setRangeTo(event.target.value)}
-                    className="w-16 rounded-md border border-border bg-background px-2 py-1 text-[12px] text-foreground"
+                    className="w-16 rounded-md border border-border bg-background px-2 py-1 text-[12px] text-foreground tabular-nums"
                     aria-label="To page"
                   />
                 </div>
               )}
             </div>
 
-            <label className="flex cursor-pointer items-start gap-2 rounded-lg px-2 py-1.5 text-[12px] text-foreground transition-colors hover:bg-muted">
-              <input
-                type="checkbox"
-                checked={includeAnnotations}
-                onChange={(event) => setIncludeAnnotations(event.target.checked)}
-                className="mt-0.5 accent-[var(--primary)]"
-              />
-              <span>
-                Include annotations
-                <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                  Highlights, ink and notes are printed onto the page.
+            {/* Paper Orientation */}
+            <div>
+              <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.07em] text-muted-foreground/75">
+                Orientation
+              </p>
+              <div
+                className="grid grid-cols-3 rounded-lg border border-border bg-muted/40 p-0.5 text-[11px]"
+                role="radiogroup"
+                aria-label="Print orientation"
+              >
+                {(
+                  [
+                    { id: "auto", label: "Auto" },
+                    { id: "portrait", label: "Portrait" },
+                    { id: "landscape", label: "Landscape" },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={orientation === item.id}
+                    onClick={() => setOrientation(item.id)}
+                    className={`rounded-md py-1.5 font-medium transition-colors ${
+                      orientation === item.id
+                        ? "bg-card text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Annotations */}
+            <div>
+              <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.07em] text-muted-foreground/75">
+                Content
+              </p>
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-[12px] text-foreground transition-colors hover:bg-muted/60">
+                <input
+                  type="checkbox"
+                  checked={includeAnnotations}
+                  onChange={(event) =>
+                    setIncludeAnnotations(event.target.checked)
+                  }
+                  className="mt-0.5 accent-[var(--primary)]"
+                />
+                <span>
+                  Include annotations
+                  <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                    Composited directly onto printed sheets.
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-2 border-t border-border/70 px-5 py-3">
-            <span className="text-[11px] text-muted-foreground">
-              {pages.length} page{pages.length === 1 ? "" : "s"}
+            <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+              {pages.length} sheet{pages.length === 1 ? "" : "s"} ·{" "}
+              {effectivePreviewOrientation}
             </span>
             <div className="flex items-center gap-2">
               <button
+                type="button"
                 onClick={onClose}
                 className="rounded-lg px-3 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={() => void handlePrint()}
                 disabled={busy || pages.length === 0}
-                className="rounded-lg bg-primary px-3.5 py-1.5 text-[12px] font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="rounded-lg bg-primary px-4 py-1.5 text-[12px] font-semibold text-primary-foreground shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50"
               >
-                {busy ? "Preparing…" : "Print"}
+                {busy ? "Opening…" : "Print"}
               </button>
             </div>
           </div>
         </div>
 
-        {/* Preview */}
-        <div className="flex flex-1 flex-col bg-background/60">
+        {/* Live Sheet Preview Pane */}
+        <div className="flex flex-1 flex-col bg-muted/30">
           <div className="flex items-center justify-between border-b border-border/70 px-4 py-2.5">
-            <span className="text-[11px] font-medium text-muted-foreground">
-              Preview
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                Sheet Preview
+              </span>
+              {pages.length > 1 && (
+                <div className="flex items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-[11px] tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewIdx((i) => Math.max(0, i - 1))}
+                    disabled={clampedPreviewPos === 0}
+                    aria-label="Previous preview page"
+                    className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                  >
+                    <ChevronLeftIcon size={12} />
+                  </button>
+                  <span className="px-1 font-mono text-[11px] tabular-nums text-foreground">
+                    p.{activePreviewPage + 1} ({clampedPreviewPos + 1}/
+                    {pages.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewIdx((i) => Math.min(pages.length - 1, i + 1))
+                    }
+                    disabled={clampedPreviewPos >= pages.length - 1}
+                    aria-label="Next preview page"
+                    className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                  >
+                    <ChevronRightIcon size={12} />
+                  </button>
+                </div>
+              )}
+            </div>
             <button
+              type="button"
               onClick={onClose}
-              className="rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              aria-label="Close Print Dialog"
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              Close
+              <XIcon size={13} />
             </button>
           </div>
+
           <div className="flex flex-1 items-center justify-center overflow-hidden p-6">
-            {preview ? (
-              <img
-                src={preview}
-                alt={`Preview of page ${firstPage + 1}`}
-                className="max-h-full max-w-full rounded-sm shadow-2xl"
-              />
-            ) : (
-              <div className="page-skeleton h-[70%] w-[52%] rounded-sm" />
-            )}
+            <div
+              style={{ aspectRatio: String(previewAspectRatio) }}
+              className={`relative flex items-center justify-center overflow-hidden rounded-[3px] bg-white shadow-2xl ring-1 ring-black/15 transition-[width,height] duration-200 ${
+                effectivePreviewOrientation === "landscape"
+                  ? "w-[min(100%,480px)] max-h-full"
+                  : "h-[min(100%,480px)] max-w-full"
+              }`}
+            >
+              {preview ? (
+                <img
+                  src={preview}
+                  alt={`Preview of page ${activePreviewPage + 1}`}
+                  onLoad={(e) => {
+                    const img = e.currentTarget
+                    if (img.naturalWidth && img.naturalHeight) {
+                      setPreviewDims({
+                        width: img.naturalWidth,
+                        height: img.naturalHeight,
+                      })
+                    }
+                  }}
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <div className="page-skeleton h-full w-full" />
+              )}
+            </div>
           </div>
         </div>
       </div>

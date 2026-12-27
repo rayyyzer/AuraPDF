@@ -1,4 +1,5 @@
 import type { Doc } from "../../types"
+import { ENCRYPTED_PDF_EXCERPT } from "../../utils/documentMetadata"
 import { normalizeDocumentPath } from "../db"
 import { NativePdfEngine } from "./engine"
 
@@ -33,6 +34,15 @@ function errorMessage(error: unknown): string {
   } catch {
     return String(error)
   }
+}
+
+function isPasswordProtectedError(error: unknown): boolean {
+  const msg = errorMessage(error).toUpperCase()
+  return (
+    msg.includes("PASSWORD_PROTECTED") ||
+    msg.includes("INCORRECT_PASSWORD") ||
+    msg.includes("PASSWORD")
+  )
 }
 
 function findExistingDocument(path: string, docs: Doc[]): Doc | undefined {
@@ -84,25 +94,45 @@ export async function openPdfFilesDirect(
     try {
       const existing = findExistingDocument(cleanPath, existingDocuments)
       const docId = existing ? existing.id : cleanPath
-      const pdfDoc = await NativePdfEngine.openDocument(docId, cleanPath)
+      let numPages = existing?.pages && existing.pages > 0 ? existing.pages : 1
+      let isLocked = false
+      try {
+        const pdfDoc = await NativePdfEngine.openDocument(docId, cleanPath)
+        numPages = pdfDoc.num_pages || numPages
+      } catch (openErr) {
+        if (isPasswordProtectedError(openErr)) {
+          isLocked = true
+        } else {
+          throw openErr
+        }
+      }
       const now = new Date().toISOString()
       const byteSize = file.size ?? file.data?.length ?? 0
+      const encrypted = Boolean(
+        isLocked ||
+          existing?.encrypted ||
+          existing?.excerpt === ENCRYPTED_PDF_EXCERPT,
+      )
 
       if (existing) {
         opened.push({
           ...existing,
-          pages: pdfDoc.num_pages || existing.pages,
+          pages: isLocked ? existing.pages || numPages : numPages,
           size: byteSize > 0 ? String(byteSize) : existing.size,
           lastOpened: now,
           path: cleanPath,
           inLibrary: existing.inLibrary ?? true,
+          encrypted: encrypted || undefined,
+          excerpt: encrypted ? ENCRYPTED_PDF_EXCERPT : existing.excerpt,
         })
       } else {
-        const excerpt = await extractFirstPageExcerpt(docId)
+        const excerpt = encrypted
+          ? ENCRYPTED_PDF_EXCERPT
+          : await extractFirstPageExcerpt(docId)
         opened.push({
           id: cleanPath,
           name: file.name,
-          pages: pdfDoc.num_pages,
+          pages: numPages,
           size: String(byteSize),
           lastOpened: now,
           created: now,
@@ -113,6 +143,7 @@ export async function openPdfFilesDirect(
           excerpt,
           path: cleanPath,
           inLibrary: false,
+          encrypted: encrypted || undefined,
         })
       }
 
@@ -162,16 +193,33 @@ export async function importPdfFiles(
 
     try {
       const docId = existing ? existing.id : cleanPath
-      const pdfDoc = await NativePdfEngine.openDocument(docId, cleanPath)
-      const excerpt =
-        existing?.excerpt || (await extractFirstPageExcerpt(docId))
+      let numPages = existing?.pages && existing.pages > 0 ? existing.pages : 1
+      let isLocked = false
+      try {
+        const pdfDoc = await NativePdfEngine.openDocument(docId, cleanPath)
+        numPages = pdfDoc.num_pages || numPages
+      } catch (openErr) {
+        if (isPasswordProtectedError(openErr)) {
+          isLocked = true
+        } else {
+          throw openErr
+        }
+      }
+      const encrypted = Boolean(
+        isLocked ||
+          existing?.encrypted ||
+          existing?.excerpt === ENCRYPTED_PDF_EXCERPT,
+      )
+      const excerpt = encrypted
+        ? ENCRYPTED_PDF_EXCERPT
+        : existing?.excerpt || (await extractFirstPageExcerpt(docId))
       const now = new Date().toISOString()
       const byteSize = file.size ?? file.data?.length ?? 0
 
       imported.push({
         id: docId,
         name: existing?.name || file.name,
-        pages: pdfDoc.num_pages,
+        pages: numPages,
         size: byteSize > 0 ? String(byteSize) : existing?.size || "0",
         lastOpened: now,
         created: existing?.created || now,
@@ -186,6 +234,7 @@ export async function importPdfFiles(
         excerpt,
         path: cleanPath,
         inLibrary: true,
+        encrypted: encrypted || undefined,
       })
       seenKeys.add(key)
     } catch (error) {

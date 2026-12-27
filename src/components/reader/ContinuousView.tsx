@@ -11,7 +11,13 @@ import {
 } from "react"
 
 import { useVirtualizer } from "@tanstack/react-virtual"
-import type { Doc } from "../../types"
+import type { Doc, FormFieldDto, FormFieldUpdate } from "../../types"
+import { NativePdfEngine } from "../../services/pdf/engine"
+import type { FormFieldDraftValue } from "./FormFieldLayer"
+
+const BASE_W = 520
+const BASE_H = 720
+const MAX_DIMENSION_CACHE_DOCS = 24
 
 const dimensionCache = new Map<string, Record<number, {
   w: number
@@ -34,6 +40,15 @@ export interface ContinuousViewProps {
   activeSelection?: any
   fitMode?: string
   isFullscreen?: boolean
+  onNavigateToPage?: (page: number) => void
+  onNotice?: (message: string, isError?: boolean) => void
+  formDraftValues?: Record<string, FormFieldDraftValue>
+  onFormFieldChange?: (
+    update: FormFieldUpdate,
+    affectedUpdates?: FormFieldUpdate[],
+  ) => void
+  onFormFieldsDetected?: (pageIndex: number, fields: FormFieldDto[]) => void
+  onInspectSignatures?: () => void
 }
 
 export interface ContinuousViewRef {
@@ -41,6 +56,13 @@ export interface ContinuousViewRef {
   measureNow: () => void
   getScrollElement: () => HTMLDivElement | null
   getPreviewElement: () => HTMLDivElement | null
+  scrollToPageAnchor: (
+    pageIndex: number,
+    u: number,
+    v: number,
+    focalClientX: number,
+    focalClientY: number,
+  ) => boolean
 }
 
 export const ContinuousView = memo(
@@ -61,7 +83,13 @@ export const ContinuousView = memo(
         onTextSelection,
         activeSelection,
         fitMode = "manual",
-        isFullscreen = false,
+        isFullscreen: _isFullscreen = false,
+        onNavigateToPage,
+        onNotice,
+        formDraftValues,
+        onFormFieldChange,
+        onFormFieldsDetected,
+        onInspectSignatures,
       },
       ref,
     ) => {
@@ -69,7 +97,7 @@ export const ContinuousView = memo(
       const stageRef = useRef<HTMLDivElement>(null)
       const contentRef = useRef<HTMLDivElement>(null)
       const [containerWidth, setContainerWidth] = useState(0)
-      const [maxPageBaseWidth, setMaxPageBaseWidth] = useState(520)
+      const [measureVersion, setMeasureVersion] = useState(0)
 
       useEffect(() => {
         if (!parentRef.current) return
@@ -86,28 +114,54 @@ export const ContinuousView = memo(
 
       const throttleRef = useRef<number | null>(null)
 
-      const docCache = useMemo(() => {
-        if (!dimensionCache.has(doc.id)) {
-          dimensionCache.set(doc.id, {})
+      useEffect(() => {
+        return () => {
+          if (throttleRef.current) {
+            clearTimeout(throttleRef.current)
+            throttleRef.current = null
+          }
         }
+      }, [])
 
-        return dimensionCache.get(doc.id)!
+      const docCache = useMemo(() => {
+        const existing = dimensionCache.get(doc.id)
+        if (existing) {
+          dimensionCache.delete(doc.id)
+          dimensionCache.set(doc.id, existing)
+          return existing
+        }
+        const entry: Record<number, { w: number; h: number }> = {}
+        dimensionCache.set(doc.id, entry)
+        while (dimensionCache.size > MAX_DIMENSION_CACHE_DOCS) {
+          const oldestKey = dimensionCache.keys().next().value
+          if (oldestKey !== undefined) {
+            dimensionCache.delete(oldestKey)
+          } else {
+            break
+          }
+        }
+        return entry
       }, [doc.id])
 
-      useEffect(() => {
-        const rotated = rotation === 90 || rotation === 270
-        let maxW = 520
-        for (const key of Object.keys(docCache)) {
-          const entry = docCache[Number(key)]
-          if (entry) maxW = Math.max(maxW, rotated ? entry.h : entry.w)
-        }
-        setMaxPageBaseWidth(maxW)
-      }, [docCache, rotation])
+      const resolvePageMeta = useCallback(
+        (pageIdx: number) => {
+          const cached = docCache[pageIdx]
+          if (cached) return cached
+          const engineMeta = NativePdfEngine.getCachedPageMeta(doc.id, pageIdx)
+          if (engineMeta) {
+            const entry = { w: engineMeta.width, h: engineMeta.height }
+            docCache[pageIdx] = entry
+            return entry
+          }
+          return { w: BASE_W, h: BASE_H }
+        },
+        [docCache, doc.id],
+      )
 
       const getPageZoom = useCallback(
         (pageIdx: number) => {
           if (fitMode !== "width" || containerWidth <= 0) return zoom
-          const meta = docCache[pageIdx] ?? { w: 520, h: 720 }
+          const meta = resolvePageMeta(pageIdx)
           const rotated = rotation === 90 || rotation === 270
           const baseW = rotated ? meta.h : meta.w
 
@@ -119,33 +173,89 @@ export const ContinuousView = memo(
 
           return (targetW / baseW) * 100
         },
-        [fitMode, containerWidth, zoom, rotation, docCache, twoPage],
+        [fitMode, containerWidth, zoom, rotation, resolvePageMeta, twoPage],
       )
+
+      const rowLayout = useMemo(() => {
+        const count = itemsCount
+        const sizes = new Array<number>(count)
+        const starts = new Array<number>(count)
+        const pageWidths = new Array<number>(numPages)
+        const pageHeights = new Array<number>(numPages)
+        const rotated = rotation === 90 || rotation === 270
+        let offset = 0
+        let maxRowWidth = 0
+
+        for (let rowIdx = 0; rowIdx < count; rowIdx++) {
+          const p1 = twoPage ? rowIdx * 2 : rowIdx
+          const p2 = twoPage && rowIdx * 2 + 1 < numPages ? rowIdx * 2 + 1 : -1
+
+          const m1 = resolvePageMeta(p1)
+          const z1 = getPageZoom(p1) / 100
+          const w1 = (rotated ? m1.h : m1.w) * z1
+          const h1 = (rotated ? m1.w : m1.h) * z1
+          if (p1 < numPages) {
+            pageWidths[p1] = w1
+            pageHeights[p1] = h1
+          }
+
+          let rowH = h1
+          let rowW = w1
+          if (p2 !== -1) {
+            const m2 = resolvePageMeta(p2)
+            const z2 = getPageZoom(p2) / 100
+            const w2 = (rotated ? m2.h : m2.w) * z2
+            const h2 = (rotated ? m2.w : m2.h) * z2
+            pageWidths[p2] = w2
+            pageHeights[p2] = h2
+            rowH = Math.max(h1, h2)
+            rowW = w1 + 16 + w2
+          } else if (twoPage) {
+            rowW = w1 + 16 + w1
+          }
+
+          const size = Math.ceil(rowH) + (rowIdx === 0 ? 8 : 16)
+          starts[rowIdx] = offset
+          sizes[rowIdx] = size
+          offset += size
+          if (rowW > maxRowWidth) maxRowWidth = rowW
+        }
+
+        return {
+          starts,
+          sizes,
+          pageWidths,
+          pageHeights,
+          totalHeight: offset,
+          maxRowWidth,
+        }
+      }, [
+        itemsCount,
+        twoPage,
+        numPages,
+        rotation,
+        resolvePageMeta,
+        getPageZoom,
+        measureVersion,
+      ])
+
+      const rowLayoutRef = useRef(rowLayout)
+      rowLayoutRef.current = rowLayout
 
       const rowVirtualizer = useVirtualizer({
         count: itemsCount,
 
         getScrollElement: () => parentRef.current,
 
-        estimateSize: (index) => {
-          const pageIndexes = twoPage ? [index * 2, index * 2 + 1] : [index]
-          const rowHeight = pageIndexes.reduce((maxHeight, pageIdx) => {
-            const meta = docCache[pageIdx] ?? { w: 520, h: 720 }
-            const rotated = rotation === 90 || rotation === 270
-            const pZoom = getPageZoom(pageIdx)
-            const height = (rotated ? meta.w : meta.h) * (pZoom / 100)
-            return Math.max(maxHeight, height)
-          }, 0)
+        estimateSize: (index) => rowLayoutRef.current.sizes[index] ?? 736,
 
-          return rowHeight + (index === 0 ? 8 : 16)
-        },
-
-        overscan: 2,
+        overscan: zoom >= 200 ? 1 : 2,
 
         onChange: () => {
-          // update page based on scroll
+          // Update page based on scroll using synchronous rowLayout coordinates
           if (!parentRef.current) return
           const virtualItems = rowVirtualizer.getVirtualItems()
+          const layout = rowLayoutRef.current
 
           if (virtualItems.length > 0) {
             const center =
@@ -153,7 +263,9 @@ export const ContinuousView = memo(
             let closest = virtualItems[0]
             let minDiff = Infinity
             for (const item of virtualItems) {
-              const diff = Math.abs(item.start + item.size / 2 - center)
+              const start = layout.starts[item.index] ?? item.start
+              const size = layout.sizes[item.index] ?? item.size
+              const diff = Math.abs(start + size / 2 - center)
               if (diff < minDiff) {
                 minDiff = diff
                 closest = item
@@ -173,17 +285,23 @@ export const ContinuousView = memo(
       })
 
       const syncMeasureAndStageHeight = useCallback(() => {
+        if (contentRef.current) {
+          contentRef.current.style.transform = ""
+          contentRef.current.style.transformOrigin = ""
+          contentRef.current.style.transition = ""
+          contentRef.current.style.willChange = ""
+        }
         rowVirtualizer.measure()
-        const nextTotal = `${rowVirtualizer.getTotalSize()}px`
-        if (stageRef.current) stageRef.current.style.height = nextTotal
-        if (contentRef.current) contentRef.current.style.height = nextTotal
+        if (stageRef.current) {
+          stageRef.current.style.height = `${rowLayoutRef.current.totalHeight}px`
+        }
       }, [rowVirtualizer])
 
       // Measure synchronously before paint so parent zoom scroll-anchoring sees accurate
       // post-zoom row heights instead of clamping against stale scrollHeight.
       useLayoutEffect(() => {
         syncMeasureAndStageHeight()
-      }, [zoom, rotation, fitMode, containerWidth, twoPage, syncMeasureAndStageHeight])
+      }, [rowLayout, syncMeasureAndStageHeight])
 
       const handleMeasure = useCallback(
         (index: number, baseW: number, baseH: number) => {
@@ -194,31 +312,30 @@ export const ContinuousView = memo(
             Math.abs(current.h - baseH) > 1
           ) {
             docCache[index] = { w: baseW, h: baseH }
-
-            const rotated = rotation === 90 || rotation === 270
-            const orientedW = rotated ? baseH : baseW
-            setMaxPageBaseWidth((prev) => (orientedW > prev ? orientedW : prev))
-
-            const rowPages = twoPage ? [index * 2, index * 2 + 1] : [index]
-            const rowHeight = rowPages.reduce((maxHeight, pageIdx) => {
-              const meta = docCache[pageIdx] ?? { w: 520, h: 720 }
-              const pZoom = getPageZoom(pageIdx)
-              return Math.max(
-                maxHeight,
-                (rotated ? meta.w : meta.h) * (pZoom / 100),
-              )
-            }, 0)
-            const rowIdx = twoPage ? Math.floor(index / 2) : index
-            rowVirtualizer.resizeItem(
-              rowIdx,
-              rowHeight + (rowIdx === 0 ? 8 : 16),
-            )
+            setMeasureVersion((v) => v + 1)
           }
         },
-        [docCache, rotation, twoPage, rowVirtualizer, getPageZoom],
+        [docCache],
       )
 
+      const pageColWidth =
+        fitMode === "width" && containerWidth > 0
+          ? Math.max(0, containerWidth - 32)
+          : Math.ceil(rowLayout.maxRowWidth)
+      const pageColWidthRef = useRef(pageColWidth)
+      pageColWidthRef.current = pageColWidth
+
       const virtualItems = rowVirtualizer.getVirtualItems()
+      const firstVirtual = virtualItems[0]
+      const lastVirtual = virtualItems[virtualItems.length - 1]
+      const mountedStart = firstVirtual
+        ? (rowLayout.starts[firstVirtual.index] ?? 0)
+        : 0
+      const mountedEnd = lastVirtual
+        ? (rowLayout.starts[lastVirtual.index] ?? 0) +
+          (rowLayout.sizes[lastVirtual.index] ?? 0)
+        : rowLayout.totalHeight
+      const mountedHeight = Math.max(1, mountedEnd - mountedStart)
 
       // Page prop is now strictly for UI synchronization (current active page).
       // External navigation is handled imperatively via scrollToPage() via the ContinuousViewRef.
@@ -229,38 +346,78 @@ export const ContinuousView = memo(
             ? Math.floor((pageNumber - 1) / 2)
             : pageNumber - 1
 
-          // Use smooth scrolling for short jumps (like Next/Prev), instant for large jumps
           const distance = Math.abs(pageNumber - page)
           const behavior = distance <= 3 ? "smooth" : "auto"
+          const targetStart = rowLayoutRef.current.starts[targetIdx] ?? 0
+          const extra = offset ? offset * (zoom / 100) : 0
 
-          rowVirtualizer.scrollToIndex(targetIdx, { align: "start", behavior })
-
-          if (offset) {
-            requestAnimationFrame(() => {
-              const virtualItems = rowVirtualizer.getVirtualItems()
-              const item = virtualItems.find((it) => it.index === targetIdx)
-              if (item) {
-                rowVirtualizer.scrollToOffset(
-                  item.start + offset * (zoom / 100),
-                  { align: "start", behavior: "auto" },
-                )
-              }
-            })
-          }
+          rowVirtualizer.scrollToOffset(Math.max(0, targetStart + extra), {
+            align: "start",
+            behavior,
+          })
         },
         measureNow: syncMeasureAndStageHeight,
         getScrollElement: () => parentRef.current,
         getPreviewElement: () => contentRef.current,
+        scrollToPageAnchor: (
+          pageIndex: number,
+          u: number,
+          v: number,
+          focalClientX: number,
+          focalClientY: number,
+        ) => {
+          const scrollEl = parentRef.current
+          if (!scrollEl || pageIndex < 0 || pageIndex >= numPages) return false
+          const layout = rowLayoutRef.current
+          const rowIdx = twoPage ? Math.floor(pageIndex / 2) : pageIndex
+          const rowStart = layout.starts[rowIdx]
+          if (rowStart === undefined) return false
+
+          const rowPadTop = rowIdx === 0 ? 0 : 8
+          const pageW = layout.pageWidths[pageIndex] ?? BASE_W * (zoom / 100)
+          const pageH = layout.pageHeights[pageIndex] ?? BASE_H * (zoom / 100)
+          const pageTopInScroll = rowStart + rowPadTop
+
+          const stagePadInline = 16
+          const effectiveClientW =
+            scrollEl.clientWidth ||
+            containerWidth ||
+            pageColWidthRef.current + stagePadInline * 2
+          const stageInnerW = Math.max(
+            effectiveClientW - stagePadInline * 2,
+            pageColWidthRef.current,
+          )
+          let pageLeftInScroll: number
+          if (twoPage) {
+            const leftIdx = rowIdx * 2
+            const rightIdx = leftIdx + 1
+            const leftW = layout.pageWidths[leftIdx] ?? pageW
+            const rightW =
+              rightIdx < numPages ? (layout.pageWidths[rightIdx] ?? leftW) : leftW
+            const pairW = leftW + 16 + rightW
+            const pairLeft =
+              stagePadInline + Math.max(0, (stageInnerW - pairW) / 2)
+            pageLeftInScroll =
+              pageIndex === leftIdx ? pairLeft : pairLeft + leftW + 16
+          } else {
+            pageLeftInScroll =
+              stagePadInline + Math.max(0, (stageInnerW - pageW) / 2)
+          }
+
+          const scrollRect = scrollEl.getBoundingClientRect()
+          const targetScrollLeft =
+            pageLeftInScroll + u * pageW - (focalClientX - scrollRect.left)
+          const targetScrollTop =
+            pageTopInScroll + v * pageH - (focalClientY - scrollRect.top)
+
+          scrollEl.scrollLeft = Math.max(0, targetScrollLeft)
+          scrollEl.scrollTop = Math.max(0, targetScrollTop)
+          rowVirtualizer.measure()
+          return true
+        },
       }))
 
       // Ensure horizontal scroll extents accommodate zoomed pages without clipping left edges.
-      const pageColWidth =
-        fitMode === "width" && containerWidth > 0
-          ? Math.max(0, containerWidth - 32)
-          : Math.ceil(
-              (twoPage ? maxPageBaseWidth * 2 + 16 : maxPageBaseWidth) *
-                (zoom / 100),
-            )
       const scaledRowWidth = pageColWidth + 32
       const contentWidthStyle =
         containerWidth > 0 && scaledRowWidth > containerWidth
@@ -270,58 +427,50 @@ export const ContinuousView = memo(
       return (
         <div
           ref={parentRef}
-          className={`flex-1 overflow-auto w-full h-full relative ${
-            isFullscreen ? "no-scrollbar" : ""
-          }`}
+          data-reader-viewport="true"
+          className="flex-1 overflow-auto w-full h-full relative"
         >
           <div
             ref={stageRef}
             style={{
-              height: `${rowVirtualizer.getTotalSize()}px`,
+              height: `${rowLayout.totalHeight}px`,
               width: contentWidthStyle,
               minWidth: "100%",
               paddingInline: "16px",
-              overflow: "clip",
               position: "relative",
             }}
           >
             <div
               ref={contentRef}
               style={{
-                height: `${rowVirtualizer.getTotalSize()}px`,
+                position: "relative",
+                top: `${mountedStart}px`,
+                height: `${mountedHeight}px`,
                 width: `${pageColWidth}px`,
                 margin: "0 auto",
-                position: "relative",
               }}
             >
-            {virtualItems.map((virtualRow) => {
-              return (
-                <div
-                  key={virtualRow.index}
-                  data-index={virtualRow.index}
-                  ref={rowVirtualizer.measureElement}
-                  style={{
-                    position: "absolute",
-
-                    top: 0,
-
-                    left: 0,
-
-                    width: "100%",
-
-                    transform: `translateY(${virtualRow.start}px)`,
-
-                    display: "flex",
-
-                    justifyContent: "center",
-
-                    gap: "16px",
-
-                    paddingTop: virtualRow.index === 0 ? "0px" : "8px",
-
-                    paddingBottom: "8px",
-                  }}
-                >
+              {virtualItems.map((virtualRow) => {
+                const rowTop =
+                  (rowLayout.starts[virtualRow.index] ?? virtualRow.start) -
+                  mountedStart
+                return (
+                  <div
+                    key={virtualRow.index}
+                    data-index={virtualRow.index}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${rowTop}px)`,
+                      display: "flex",
+                      justifyContent: "center",
+                      gap: "16px",
+                      paddingTop: virtualRow.index === 0 ? "0px" : "8px",
+                      paddingBottom: "8px",
+                    }}
+                  >
                   {twoPage ? (
                     <>
                       <PageCardComponent
@@ -330,7 +479,16 @@ export const ContinuousView = memo(
                         zoom={getPageZoom(virtualRow.index * 2)}
                         rotation={rotation}
                         isCurrent={page === virtualRow.index * 2 + 1}
-                        priority={page === virtualRow.index * 2 + 1 ? 100 : 80}
+                        priority={
+                          page === virtualRow.index * 2 + 1
+                            ? 100
+                            : Math.max(
+                                40,
+                                90 -
+                                  Math.abs(virtualRow.index * 2 - (page - 1)) *
+                                    10,
+                              )
+                        }
                         onMeasure={handleMeasure}
                         activeTool={activeTool}
                         searchMatches={searchMatches}
@@ -341,6 +499,12 @@ export const ContinuousView = memo(
                             ? activeSelection
                             : null
                         }
+                        onNavigateToPage={onNavigateToPage}
+                        onNotice={onNotice}
+                        formDraftValues={formDraftValues}
+                        onFormFieldChange={onFormFieldChange}
+                        onFormFieldsDetected={onFormFieldsDetected}
+                        onInspectSignatures={onInspectSignatures}
                       />
                       {virtualRow.index * 2 + 1 < numPages ? (
                         <PageCardComponent
@@ -350,7 +514,16 @@ export const ContinuousView = memo(
                           rotation={rotation}
                           isCurrent={page === virtualRow.index * 2 + 2}
                           priority={
-                            page === virtualRow.index * 2 + 2 ? 100 : 80
+                            page === virtualRow.index * 2 + 2
+                              ? 100
+                              : Math.max(
+                                  40,
+                                  90 -
+                                    Math.abs(
+                                      virtualRow.index * 2 + 1 - (page - 1),
+                                    ) *
+                                      10,
+                                )
                           }
                           onMeasure={handleMeasure}
                           activeTool={activeTool}
@@ -362,14 +535,19 @@ export const ContinuousView = memo(
                               ? activeSelection
                               : null
                           }
+                          onNavigateToPage={onNavigateToPage}
+                          onNotice={onNotice}
+                          formDraftValues={formDraftValues}
+                          onFormFieldChange={onFormFieldChange}
+                          onFormFieldsDetected={onFormFieldsDetected}
+                          onInspectSignatures={onInspectSignatures}
                         />
                       ) : (
                         <div
                           style={{
-                            width: docCache[virtualRow.index * 2]?.w
-                              ? docCache[virtualRow.index * 2].w *
-                                (getPageZoom(virtualRow.index * 2) / 100)
-                              : 520 * (getPageZoom(virtualRow.index * 2) / 100),
+                            width:
+                              rowLayout.pageWidths[virtualRow.index * 2] ??
+                              BASE_W * (getPageZoom(virtualRow.index * 2) / 100),
                           }}
                           className="shrink-0"
                         />
@@ -382,7 +560,14 @@ export const ContinuousView = memo(
                       zoom={getPageZoom(virtualRow.index)}
                       rotation={rotation}
                       isCurrent={page === virtualRow.index + 1}
-                      priority={page === virtualRow.index + 1 ? 100 : 80}
+                      priority={
+                        page === virtualRow.index + 1
+                          ? 100
+                          : Math.max(
+                              40,
+                              90 - Math.abs(virtualRow.index - (page - 1)) * 10,
+                            )
+                      }
                       onMeasure={handleMeasure}
                       activeTool={activeTool}
                       searchMatches={searchMatches}
@@ -393,6 +578,12 @@ export const ContinuousView = memo(
                           ? activeSelection
                           : null
                       }
+                      onNavigateToPage={onNavigateToPage}
+                      onNotice={onNotice}
+                      formDraftValues={formDraftValues}
+                      onFormFieldChange={onFormFieldChange}
+                      onFormFieldsDetected={onFormFieldsDetected}
+                      onInspectSignatures={onInspectSignatures}
                     />
                   )}
                 </div>

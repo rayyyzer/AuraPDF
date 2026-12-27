@@ -43,11 +43,7 @@ function setDbPromise(p: Promise<Database | null> | null) {
   if (typeof window !== "undefined") (window as any).__dbInstancePromise = p
 }
 
-export function resetDbConnection(): void {
-  setDbPromise(null)
-}
-
-export function getDb(): Promise<Database | null> {
+function getDb(): Promise<Database | null> {
   const existing = getDbPromise()
   if (existing) return existing
   if (!isTauriContext()) return Promise.resolve(null)
@@ -124,7 +120,7 @@ async function initSchema(db: Database) {
     SET folder_id = (
       SELECT folders.id
       FROM folders
-      WHERE folders.name = documents.folder
+      WHERE lower(trim(folders.name)) = lower(trim(documents.folder))
     )
     WHERE (folder_id IS NULL OR folder_id = '') AND folder <> ''
   `)
@@ -281,6 +277,17 @@ async function upsertDocRow(d: Database, doc: Doc & { path?: string }) {
       ? 0
       : 1
 
+  let resolvedFolderId: string | null = doc.folderId ?? null
+  if (!resolvedFolderId && doc.folder && doc.folder.trim()) {
+    const matchedFolders = await d.select<{ id: string }[]>(
+      "SELECT id FROM folders WHERE lower(trim(name)) = lower(trim(?1)) LIMIT 1",
+      [doc.folder.trim()],
+    )
+    if (matchedFolders.length > 0) {
+      resolvedFolderId = matchedFolders[0].id
+    }
+  }
+
   await d.execute(
     `INSERT INTO documents (id, path, filename, pages, size, last_accessed, created, favorite, folder, folder_id, color, excerpt, in_library)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
@@ -302,7 +309,7 @@ async function upsertDocRow(d: Database, doc: Doc & { path?: string }) {
       doc.created,
       doc.favorite ? 1 : 0,
       doc.folder || (nextInLibrary ? "Local" : ""),
-      doc.folderId ?? null,
+      resolvedFolderId ?? existing?.folder_id ?? null,
       doc.color,
       doc.excerpt,
       nextInLibrary ? 1 : 0,
@@ -335,7 +342,8 @@ function getMockState(): MockStorageState {
         created: new Date().toISOString(),
         favorite: true,
         folder: "Guides",
-        color: "#7C5CFC",
+        folderId: "f-1",
+        color: "#8E86D8",
         excerpt: "Welcome to AuraPDF — High Performance Native PDF Reader & Library Manager.",
         tags: ["guide", "featured"],
         inLibrary: true,
@@ -350,7 +358,8 @@ function getMockState(): MockStorageState {
         created: new Date(Date.now() - 86400000).toISOString(),
         favorite: false,
         folder: "Research",
-        color: "#38BDF8",
+        folderId: "f-2",
+        color: "#34A39C",
         excerpt: "An exploration of fluid reading experiences and crisp vector annotations.",
         tags: ["research"],
         inLibrary: true,
@@ -447,7 +456,19 @@ export const db = {
   async getDocs(): Promise<(Doc & { path: string })[]> {
     return enqueueDbOperation(async () => {
       const d = await getDb()
-      if (!d) return getMockState().docs
+      if (!d) {
+        const mock = getMockState()
+        return mock.docs.map((doc) => {
+          if (doc.folderId && mock.folders.some((f) => f.id === doc.folderId)) {
+            return doc
+          }
+          const nameKey = doc.folder?.trim().toLowerCase()
+          const matched = nameKey
+            ? mock.folders.find((f) => f.name.trim().toLowerCase() === nameKey)
+            : undefined
+          return matched ? { ...doc, folderId: matched.id } : doc
+        })
+      }
       const rows = await d.select<any[]>(
         "SELECT * FROM documents ORDER BY last_accessed DESC",
       )
@@ -484,10 +505,11 @@ export const db = {
     },
   ) {
     return enqueueDbOperation(async () => {
+      const cleanId = normalizeDocumentPath(docId)
       const d = await getDb()
       if (!d) {
         const mock = getMockState()
-        mock.readerStates[docId] = state
+        mock.readerStates[cleanId] = state
         saveMockState(mock)
         return
       }
@@ -496,16 +518,16 @@ export const db = {
           `INSERT INTO reader_state (doc_id, page, zoom, rotation, view_mode)
          VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(doc_id) DO UPDATE SET page=?2, zoom=?3, rotation=?4, view_mode=?5`,
-          [docId, state.page, state.zoom, state.rotation, state.viewMode],
+          [cleanId, state.page, state.zoom, state.rotation, state.viewMode],
         )
 
-        await d.execute("DELETE FROM bookmarks WHERE doc_id = ?1", [docId])
+        await d.execute("DELETE FROM bookmarks WHERE doc_id = ?1", [cleanId])
         for (const b of state.bookmarks) {
           await d.execute(
-            "INSERT INTO bookmarks (id, doc_id, page, timestamp, label) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT OR REPLACE INTO bookmarks (id, doc_id, page, timestamp, label) VALUES (?1, ?2, ?3, ?4, ?5)",
             [
-              `${docId}_${b.page}`,
-              docId,
+              `${cleanId}_${b.page}`,
+              cleanId,
               b.page,
               new Date().toISOString(),
               b.label,
@@ -525,7 +547,19 @@ export const db = {
       if (!d) {
         const mock = getMockState()
         if (!mock.docs.length) return null
-        return { docId: mock.docs[0].id, page: 1 }
+        const sorted = [...mock.docs].sort(
+          (a, b) =>
+            new Date(b.lastOpened).getTime() - new Date(a.lastOpened).getTime(),
+        )
+        for (const doc of sorted) {
+          const savedPage = Number(
+            (mock.readerStates?.[doc.id] as { page?: number } | undefined)?.page,
+          )
+          if (Number.isFinite(savedPage) && savedPage > 0) {
+            return { docId: doc.id, page: savedPage }
+          }
+        }
+        return { docId: sorted[0].id, page: 1 }
       }
       const rows = await d.select<any[]>(
         `SELECT d.id, r.page 
@@ -536,6 +570,32 @@ export const db = {
       )
       if (!rows.length) return null
       return { docId: rows[0].id, page: rows[0].page }
+    })
+  },
+
+  async getAllReaderProgress(): Promise<Record<string, number>> {
+    return enqueueDbOperation(async () => {
+      const progress: Record<string, number> = {}
+      const d = await getDb()
+      if (!d) {
+        const states = getMockState().readerStates || {}
+        for (const [docId, state] of Object.entries(states)) {
+          const page = Number((state as { page?: number })?.page)
+          if (Number.isFinite(page) && page > 0) {
+            progress[normalizeDocumentPath(docId).toLowerCase()] = page
+          }
+        }
+        return progress
+      }
+      const rows = await d.select<{ doc_id: string; page: number }[]>(
+        "SELECT doc_id, page FROM reader_state",
+      )
+      for (const row of rows) {
+        if (row.doc_id && Number.isFinite(row.page) && row.page > 0) {
+          progress[normalizeDocumentPath(row.doc_id).toLowerCase()] = row.page
+        }
+      }
+      return progress
     })
   },
 
@@ -656,12 +716,39 @@ export const db = {
         "INSERT INTO folders (id, name, created) VALUES (?1, ?2, ?3)",
         [id, name, created],
       )
+      await d.execute(
+        `UPDATE documents
+         SET folder_id = ?1, folder = ?2
+         WHERE (folder_id IS NULL OR folder_id = '')
+           AND lower(trim(folder)) = lower(trim(?2))`,
+        [id, name],
+      )
     })
   },
   async renameFolder(id: string, newName: string, oldName: string) {
     return enqueueDbOperation(async () => {
       const d = await getDb()
-      if (!d) return
+      if (!d) {
+        const mock = getMockState()
+        if (
+          mock.folders.some(
+            (f) => f.name.toLowerCase() === newName.toLowerCase() && f.id !== id,
+          )
+        ) {
+          throw new Error("A folder with that name already exists.")
+        }
+        mock.folders = mock.folders.map((f) =>
+          f.id === id ? { ...f, name: newName } : f,
+        )
+        const oldKey = oldName.trim().toLowerCase()
+        mock.docs = mock.docs.map((doc) =>
+          doc.folderId === id || doc.folder?.trim().toLowerCase() === oldKey
+            ? { ...doc, folder: newName, folderId: id }
+            : doc,
+        )
+        saveMockState(mock)
+        return
+      }
       const existing = await d.select<{ id: string }[]>(
         "SELECT id FROM folders WHERE lower(name) = lower(?1) AND id <> ?2",
         [newName, id],
@@ -680,7 +767,18 @@ export const db = {
   async deleteFolder(id: string, name: string) {
     return enqueueDbOperation(async () => {
       const d = await getDb()
-      if (!d) return
+      if (!d) {
+        const mock = getMockState()
+        const nameKey = name.trim().toLowerCase()
+        mock.folders = mock.folders.filter((f) => f.id !== id)
+        mock.docs = mock.docs.map((doc) =>
+          doc.folderId === id || doc.folder?.trim().toLowerCase() === nameKey
+            ? { ...doc, folder: "", folderId: undefined }
+            : doc,
+        )
+        saveMockState(mock)
+        return
+      }
       await withTransaction(d, async () => {
         await d.execute("DELETE FROM folders WHERE id=?1", [id])
         await d.execute(
@@ -693,7 +791,22 @@ export const db = {
   async setDocumentFolder(docId: string, folderId: string | null) {
     return enqueueDbOperation(async () => {
       const d = await getDb()
-      if (!d) return
+      const cleanId = normalizeDocumentPath(docId)
+      if (!d) {
+        const mock = getMockState()
+        const folder = folderId
+          ? mock.folders.find((f) => f.id === folderId)
+          : undefined
+        mock.docs = mock.docs.map((doc) =>
+          normalizeDocumentPath(doc.id) === cleanId
+            ? folder
+              ? { ...doc, folderId: folder.id, folder: folder.name, inLibrary: true }
+              : { ...doc, folderId: undefined, folder: "" }
+            : doc,
+        )
+        saveMockState(mock)
+        return
+      }
       if (folderId) {
         await d.execute(
           `UPDATE documents
@@ -701,12 +814,12 @@ export const db = {
              folder=(SELECT name FROM folders WHERE id=?1),
              in_library=1
          WHERE id=?2`,
-          [folderId, docId],
+          [folderId, cleanId],
         )
       } else {
         await d.execute(
           "UPDATE documents SET folder='', folder_id=NULL WHERE id=?1",
-          [docId],
+          [cleanId],
         )
       }
     })
@@ -714,7 +827,23 @@ export const db = {
   async setDocumentsFolder(docIds: string[], folderId: string | null) {
     return enqueueDbOperation(async () => {
       const d = await getDb()
-      if (!d || docIds.length === 0) return
+      if (docIds.length === 0) return
+      if (!d) {
+        const mock = getMockState()
+        const idSet = new Set(docIds)
+        const folder = folderId
+          ? mock.folders.find((f) => f.id === folderId)
+          : undefined
+        mock.docs = mock.docs.map((doc) =>
+          idSet.has(doc.id)
+            ? folder
+              ? { ...doc, folderId: folder.id, folder: folder.name, inLibrary: true }
+              : { ...doc, folderId: undefined, folder: "" }
+            : doc,
+        )
+        saveMockState(mock)
+        return
+      }
       await withTransaction(d, async () => {
         for (const docId of docIds) {
           if (folderId) {
@@ -793,6 +922,72 @@ export const db = {
         "DELETE FROM annotations WHERE lower(doc_id) = lower(?1) AND id = ?2",
         [docId, id],
       )
+    })
+  },
+
+  /**
+   * Remaps persisted AuraPDF annotations when pages in a document are deleted or reordered
+   * during an in-place Page Organizer save. Removed pages have their annotations deleted;
+   * kept pages update to their new 1-based page number atomically.
+   */
+  async remapAnnotationsAfterOrganize(
+    docId: string,
+    mapping: Array<{ oldPage: number | null; newPage: number }>,
+  ) {
+    return enqueueDbOperation(async () => {
+      const oldToNew = new Map<number, number[]>()
+      for (const entry of mapping) {
+        if (entry.oldPage == null) continue
+        const list = oldToNew.get(entry.oldPage) ?? []
+        list.push(entry.newPage)
+        oldToNew.set(entry.oldPage, list)
+      }
+
+      const d = await getDb()
+      if (!d) {
+        const mock = getMockState()
+        const existing = mock.annotations[docId] || []
+        const updated: any[] = []
+        for (const a of existing) {
+          const targets = oldToNew.get(Number(a.page))
+          if (targets && targets.length > 0) {
+            updated.push({ ...a, page: targets[0] })
+          }
+        }
+        mock.annotations[docId] = updated
+        saveMockState(mock)
+        return
+      }
+
+      const rows = await d.select<any[]>(
+        "SELECT id, page_number, data FROM annotations WHERE lower(doc_id) = lower(?1)",
+        [docId],
+      )
+      await withTransaction(d, async () => {
+        for (const row of rows) {
+          const parsed = JSON.parse(row.data)
+          const oldPage = Number(parsed.page ?? row.page_number)
+          const targets = oldToNew.get(oldPage)
+          if (!targets || targets.length === 0) {
+            await d.execute(
+              "DELETE FROM annotations WHERE lower(doc_id) = lower(?1) AND id = ?2",
+              [docId, row.id],
+            )
+          } else if (targets[0] !== oldPage) {
+            const nextAnnot = { ...parsed, page: targets[0] }
+            await d.execute(
+              "UPDATE annotations SET page_number = ?1, data = ?2, updated_at = ?3 WHERE lower(doc_id) = lower(?4) AND id = ?5",
+              [
+                targets[0],
+                JSON.stringify(nextAnnot),
+                new Date().toISOString(),
+                docId,
+                row.id,
+              ],
+            )
+          }
+        }
+      })
     })
   },
 

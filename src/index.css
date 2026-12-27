@@ -1,7 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;14..32,400;14..32,500;14..32,600;14..32,700&display=swap');
-@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap');
 @import 'tailwindcss';
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme inline {
   --color-background: var(--background);
@@ -27,59 +25,47 @@
 }
 
 :root {
-  /* Modern Vivid Indigo / Violet — Midnight Obsidian & Cool Indigo */
-  --background: #07080E;
-  --foreground: #F1F5F9;
-  --card: #0D0F1A;
-  --card-foreground: #F1F5F9;
-  --primary: #7C5CFC;
-  --primary-foreground: #FFFFFF;
-  --secondary: #131726;
-  --secondary-foreground: #8F9BB3;
-  --muted: #1B2137;
-  --muted-foreground: #8F9BB3;
-  --accent: #7C5CFC;
-  --accent-foreground: #FFFFFF;
-  --border: #1F263E;
-  --ring: #7C5CFC;
+  /* Lagoon — default */
+  --background: #08141A;
+  --foreground: #E9F3F2;
+  --card: #0E1E25;
+  --card-foreground: #E9F3F2;
+  --primary: #34A39C;
+  --primary-foreground: #041A1A;
+  --secondary: #152B33;
+  --secondary-foreground: #8AAEB3;
+  --muted: #1C3740;
+  --muted-foreground: #8AAEB3;
+  --accent: #34A39C;
+  --accent-foreground: #041A1A;
+  --border: #21404A;
+  --ring: #34A39C;
+  --surface-elevated: color-mix(in srgb, var(--card) 94%, var(--foreground));
+  --surface-subtle: color-mix(in srgb, var(--secondary) 75%, var(--background));
+  --status-success: #10B981;
+  --status-warning: #F59E0B;
+  --status-danger: #EF4444;
   --radius: 8px;
   --sidebar-w: 208px;
   --sidebar-w-collapsed: 48px;
-  --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-glide: cubic-bezier(0.2, 0.9, 0.3, 1);
-  --logo-bg-start: #0F172A;
-  --logo-bg-end: #060A12;
-  --logo-border: #1E293B;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-micro: cubic-bezier(0.2, 0.8, 0.25, 1);
+  --dur-fast: 110ms;
+  --dur-base: 160ms;
+  --dur-slow: 220ms;
+  --logo-bg-start: #0E1E25;
+  --logo-bg-end: #08141A;
+  --logo-border: #21404A;
   --logo-doc-bg-start: #FFFFFF;
   --logo-doc-bg-end: #F1F5F9;
   --logo-doc-border: transparent;
   --logo-doc-line-1: #0F172A;
-  --logo-doc-line-2: var(--primary, #00D2FF);
+  --logo-doc-line-2: var(--primary, #34A39C);
   --logo-doc-line-3: #94A3B8;
-  --logo-back-start: #0369A1;
-  --logo-back-end: #075985;
+  --logo-back-start: #1E7D7A;
+  --logo-back-end: #0B3236;
   --logo-back-border: transparent;
-  --logo-foil-color: #BAE6FD;
-  --logo-foil-opacity: 0.65;
-  --logo-glow-opacity: 0.18;
-  --logo-text-bar: #0F172A;
-  --logo-text-subtle: #94A3B8;
-}
-
-.dark {
-  --logo-bg-start: #0F172A;
-  --logo-bg-end: #060A12;
-  --logo-border: #1E293B;
-  --logo-doc-bg-start: #FFFFFF;
-  --logo-doc-bg-end: #F1F5F9;
-  --logo-doc-border: transparent;
-  --logo-doc-line-1: #0F172A;
-  --logo-doc-line-2: var(--primary, #00D2FF);
-  --logo-doc-line-3: #94A3B8;
-  --logo-back-start: #0369A1;
-  --logo-back-end: #075985;
-  --logo-back-border: transparent;
-  --logo-foil-color: #BAE6FD;
+  --logo-foil-color: #A9DCD7;
   --logo-foil-opacity: 0.65;
   --logo-glow-opacity: 0.18;
   --logo-text-bar: #0F172A;
@@ -134,23 +120,84 @@ textarea {
   margin-inline: auto;
 }
 
+.surface-card {
+  position: relative;
+}
+
+.dark:not(.amoled) .surface-card,
+.dark:not(.amoled) .premium-card {
+  border-color: color-mix(in srgb, var(--border) 70%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 7%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.dark.amoled .surface-card,
+.dark.amoled .premium-card {
+  border-color: color-mix(in srgb, var(--border) 55%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.light .surface-card,
+.light .premium-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    0 6px 16px -8px rgba(15, 23, 42, 0.08);
+}
+
 .premium-card {
   position: relative;
-  transition: transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 190ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 190ms ease,
-    background-color 190ms ease;
+  transition:
+    transform 190ms var(--ease-out),
+    box-shadow 190ms var(--ease-out),
+    border-color var(--dur-fast) var(--ease-micro),
+    background-color var(--dur-fast) var(--ease-micro);
 }
 
 .premium-card:hover {
   transform: translateY(-2px);
   border-color: color-mix(in srgb, var(--primary) 38%, var(--border));
   background-color: color-mix(in srgb, var(--foreground) 2%, var(--card));
-  box-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.32);
   z-index: 1;
 }
 
+.dark:not(.amoled) .premium-card:hover {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 10%, transparent),
+    0 10px 24px -8px rgba(0, 0, 0, 0.48);
+}
+
+.dark.amoled .premium-card:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--primary) 34%,
+    color-mix(in srgb, var(--border) 55%, transparent)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 10px 24px -10px rgba(0, 0, 0, 0.8);
+}
+
+.light .premium-card:hover {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 4px 10px -2px rgba(15, 23, 42, 0.08),
+    0 14px 28px -12px rgba(15, 23, 42, 0.12);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+
   .premium-card {
     transition: border-color 120ms ease, background-color 120ms ease;
   }
@@ -180,62 +227,62 @@ textarea {
 }
 
 /* Theme transition — brief coordinated fade when switching light/dark */
-[data-theme-fade], [data-theme-fade] * {
-  transition: background-color 200ms ease, color 150ms ease, border-color 200ms ease !important;
+[data-theme-fade],
+[data-theme-fade] *,
+[data-theme-fade] *::before,
+[data-theme-fade] *::after {
+  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease !important;
 }
 
 /* Scrollbars */
 ::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 9px;
+  height: 9px;
 }
-::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: transparent;
+  background-color: color-mix(in srgb, var(--muted-foreground) 34%, transparent);
+  border: 2px solid transparent;
+  background-clip: content-box;
   border-radius: 999px;
 }
-*:hover > ::-webkit-scrollbar-thumb,
-*:focus-within > ::-webkit-scrollbar-thumb {
-  background: var(--border);
-}
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--muted-foreground) !important;
+  background-color: color-mix(in srgb, var(--muted-foreground) 62%, transparent);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--primary) 78%, transparent);
+}
+[data-reader-viewport="true"]::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+[data-reader-viewport="true"]::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--muted-foreground) 44%, transparent);
 }
 
 @layer base {
-  /* Focus ring */
+  /* Unified focus ring */
   :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+    outline: none;
+    box-shadow:
+      0 0 0 1px var(--background),
+      0 0 0 3px color-mix(in srgb, var(--ring) 70%, transparent);
   }
-}
 
-/* Transitions for theme switching */
-.theme-transition,
-.theme-transition *,
-.theme-transition *::before,
-.theme-transition *::after {
-  transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease !important;
-}
+  /* Custom-styled separators and text inputs render their own single focus halo */
+  [role="separator"]:focus-visible,
+  input:focus-visible {
+    box-shadow: none;
+  }
 
-/* AI typing animation */
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0; }
-}
-.cursor-blink {
-  animation: blink 1s step-end infinite;
-}
-
-/* Upload pulse */
-@keyframes upload-pulse {
-  0%, 100% { opacity: 0.4; }
-  50% { opacity: 0.8; }
-}
-.upload-pulse {
-  animation: upload-pulse 2s ease-in-out infinite;
+  /* Hide native Edge/WebView2 password reveal button so custom toggle doesn't duplicate */
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
 }
 
 /* Spin */
@@ -262,7 +309,7 @@ textarea {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .dropdown-in {
-  animation: dropdown-in 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: dropdown-in 180ms var(--ease-out) forwards;
   transform-origin: top right;
 }
 
@@ -272,16 +319,8 @@ textarea {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .dropdown-up {
-  animation: dropdown-up 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: dropdown-up 180ms var(--ease-out) forwards;
   transform-origin: bottom center;
-}
-
-.header-glide {
-  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
-}
-
-.bottom-glide {
-  transition: all 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* View & panel transitions */
@@ -296,7 +335,7 @@ textarea {
   }
 }
 .view-enter {
-  animation: view-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: view-enter 220ms var(--ease-out) forwards;
 }
 
 @keyframes reader-enter {
@@ -310,7 +349,7 @@ textarea {
   }
 }
 .reader-enter {
-  animation: reader-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: reader-enter 220ms var(--ease-out) backwards;
 }
 
 @keyframes page-fade {
@@ -324,7 +363,7 @@ textarea {
   }
 }
 .page-fade {
-  animation: page-fade 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: page-fade 180ms var(--ease-out) backwards;
 }
 
 @keyframes modal-pop {
@@ -338,7 +377,7 @@ textarea {
   }
 }
 .modal-pop {
-  animation: modal-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: modal-pop 200ms var(--ease-out) forwards;
 }
 
 @keyframes backdrop-fade {
@@ -346,7 +385,7 @@ textarea {
   to { opacity: 1; }
 }
 .backdrop-fade {
-  animation: backdrop-fade 180ms ease-out forwards;
+  animation: backdrop-fade 180ms var(--ease-out) forwards;
 }
 
 @keyframes toast-slide-up {
@@ -360,16 +399,46 @@ textarea {
   }
 }
 .toast-slide-up {
-  animation: toast-slide-up 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: toast-slide-up 220ms var(--ease-out) forwards;
 }
 
-/* Slide in from right */
-@keyframes slide-in-right {
-  from { opacity: 0; transform: translateX(16px); }
-  to { opacity: 1; transform: translateX(0); }
+@keyframes dock-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
-.slide-in-right {
-  animation: slide-in-right 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.dock-pop-up {
+  animation: dock-pop-up 210ms cubic-bezier(0.22, 1.24, 0.36, 1) forwards;
+}
+
+/* Elevated frosted floating selection dock — lifts distinctly off cards in Dark & AMOLED */
+.selection-dock {
+  background: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--card) 84%, white 16%) 88%,
+    transparent
+  );
+  backdrop-filter: blur(20px) saturate(140%);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 0 0 1px rgba(0, 0, 0, 0.55),
+    0 22px 48px -10px rgba(0, 0, 0, 0.85);
+}
+
+.light .selection-dock {
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 18px 40px -10px rgba(15, 23, 42, 0.22),
+    0 2px 6px -1px rgba(15, 23, 42, 0.08);
 }
 
 /* Staggered list/grid item entrance */
@@ -384,7 +453,7 @@ textarea {
   }
 }
 .stagger-rise {
-  animation: stagger-rise 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: stagger-rise 220ms var(--ease-out) both;
 }
 
 ::selection {
@@ -403,14 +472,11 @@ textarea {
   -webkit-user-select: text;
 }
 
-.textLayer span::selection {
-  background: rgba(99, 102, 241, 0.28);
+.textLayer span::selection,
+.textLayer ::selection {
+  background: color-mix(in srgb, var(--primary) 26%, transparent);
   color: transparent;
-}
-
-.dark .textLayer span::selection {
-  background: rgba(129, 140, 248, 0.35);
-  color: transparent;
+  border-radius: 2px;
 }
 
 .textLayer[data-has-custom-selection="true"] span::selection {
@@ -442,13 +508,13 @@ textarea {
 
 .selection-popover-above {
   transform: translate(-50%, -100%);
-  animation: selection-pop-above 150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: selection-pop-above 160ms var(--ease-out) forwards;
   transform-origin: bottom center;
 }
 
 .selection-popover-below {
   transform: translate(-50%, 0);
-  animation: selection-pop-below 150ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: selection-pop-below 160ms var(--ease-out) forwards;
   transform-origin: top center;
 }
 
@@ -462,7 +528,7 @@ textarea {
 }
 
 .annotation-ink-in {
-  animation: annotation-ink-settle 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: annotation-ink-settle 160ms var(--ease-out) both;
 }
 
 /* Annotation cursors are scoped to the active PDF page surface. */
@@ -479,28 +545,13 @@ textarea {
    hidden on the page surface rather than showing a second, mismatched icon. */
 .annotation-surface[data-active-tool="eraser"] { cursor: none; }
 
-/* Native selection is the only thing that paints a native selection now; it is tinted to
-   the accent and kept glyph-tight so it reads as selection, not as an annotation. */
-.textLayer ::selection {
-  background: rgba(56, 189, 248, 0.28);
-  color: transparent;
-  border-radius: 2px;
-}
-
 .textLayer span {
   cursor: text;
 }
 
 /* ── Motion system ────────────────────────────────────────────────────────
-   One set of durations and easings, so unrelated surfaces stop inventing their own
-   timings. 110ms feedback, 150ms overlays, 220ms panels. */
-
-:root {
-  --ease-soft: cubic-bezier(0.2, 0.8, 0.25, 1);
-  --dur-fast: 110ms;
-  --dur-base: 150ms;
-  --dur-slow: 220ms;
-}
+   Two easing curves across the app: --ease-out (entrances, popovers, gliding pills)
+   and --ease-micro (hovers, toggles). */
 
 @keyframes popover-in {
   from {
@@ -514,7 +565,7 @@ textarea {
 }
 
 .popover-in {
-  animation: popover-in var(--dur-base) var(--ease-soft) both;
+  animation: popover-in var(--dur-base) var(--ease-out) both;
   transform-origin: top center;
 }
 
@@ -529,12 +580,12 @@ textarea {
 }
 
 .page-skeleton {
-  background-color: var(--card, #0f1420);
+  background-color: var(--card, #0E1E25);
   background-image: linear-gradient(
     100deg,
-    rgba(255, 255, 255, 0.03) 20%,
-    rgba(255, 255, 255, 0.09) 42%,
-    rgba(255, 255, 255, 0.03) 62%
+    color-mix(in srgb, var(--foreground) 3%, transparent) 20%,
+    color-mix(in srgb, var(--foreground) 9%, transparent) 42%,
+    color-mix(in srgb, var(--foreground) 3%, transparent) 62%
   );
   background-size: 240% 100%;
   animation: page-shimmer 1.5s ease-in-out infinite;
@@ -544,60 +595,32 @@ textarea {
 button,
 [role="button"] {
   transition:
-    background-color var(--dur-fast) var(--ease-soft),
-    color var(--dur-fast) var(--ease-soft),
-    border-color var(--dur-fast) var(--ease-soft),
-    opacity var(--dur-fast) var(--ease-soft),
-    transform var(--dur-fast) var(--ease-soft),
-    box-shadow var(--dur-fast) var(--ease-soft);
+    background-color var(--dur-fast) var(--ease-micro),
+    color var(--dur-fast) var(--ease-micro),
+    border-color var(--dur-fast) var(--ease-micro),
+    opacity var(--dur-fast) var(--ease-micro),
+    transform var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-micro);
 }
 
-/* Press feedback everywhere: a 1px settle is enough to feel physical without making the
-   whole UI twitchy. */
-button:not(:disabled):active,
-[role="button"]:active {
-  transform: translateY(0.5px) scale(0.985);
+/* Tactile press feedback scoped to primary CTA controls. */
+button.bg-primary:not(:disabled):active {
+  transform: scale(0.96);
 }
 
-/* Interactive surfaces that lift on hover. One class, so the library, folder cards and
-   quick actions share the same motion instead of each inventing one. */
-.interactive-lift {
-  transition:
-    transform var(--dur-base) var(--ease-soft),
-    box-shadow var(--dur-base) var(--ease-soft),
-    border-color var(--dur-base) var(--ease-soft),
-    background-color var(--dur-base) var(--ease-soft);
+/* Keep scroll chaining contained inside overlays, sidebars, and popovers. */
+[role="dialog"],
+[data-reader-sidebar="true"],
+[data-menu-container] {
+  overscroll-behavior: contain;
 }
 
-.interactive-lift:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px -14px rgba(0, 0, 0, 0.55);
-}
-
-.interactive-lift:active {
-  transform: translateY(0) scale(0.995);
-}
-
-/* Sidebar navigation: ease the row instead of snapping it. */
-.nav-item {
-  transition:
-    background-color var(--dur-base) var(--ease-soft),
-    color var(--dur-fast) var(--ease-soft),
-    padding-left var(--dur-base) var(--ease-soft);
-}
-
-.nav-item:hover {
-  padding-left: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 1ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
-    scroll-behavior: auto !important;
+@layer components {
+  /* Sidebar navigation: ease color and background cleanly without shifting icons. */
+  .nav-item {
+    transition:
+      background-color var(--dur-fast) var(--ease-micro),
+      color var(--dur-fast) var(--ease-micro);
   }
 }
 
@@ -611,18 +634,48 @@ button:not(:disabled):active,
 }
 
 @media print {
-  #root {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #root,
+  body > *:not(#aurapdf-print-root) {
     display: none !important;
   }
 
   #aurapdf-print-root {
     display: block !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
   }
 
   .aurapdf-print-page {
+    width: 100vw;
+    height: 100vh;
+    max-width: 100%;
+    max-height: 100%;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: #ffffff;
     break-after: page;
     page-break-after: always;
-    text-align: center;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .aurapdf-print-page:last-child {
@@ -631,12 +684,16 @@ button:not(:disabled):active,
   }
 
   .aurapdf-print-page img {
+    display: block;
+    width: 100%;
+    height: 100%;
     max-width: 100%;
-    max-height: 100vh;
+    max-height: 100%;
     object-fit: contain;
   }
+}
 
-  @page {
-    margin: 10mm;
-  }
+@page {
+  margin: 0;
+  size: auto;
 }

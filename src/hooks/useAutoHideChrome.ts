@@ -1,3 +1,4 @@
+import type React from "react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 export type HoldReason = "hover" | "menu" | "focus"
@@ -6,6 +7,8 @@ export type AutoHideOptions = {
   inactiveHoldMs?: number
   leaveDelayMs?: number
   zonePx?: number
+  containerRef?: React.RefObject<HTMLElement | null>
+  initialVisible?: boolean
 }
 
 const DEFAULT_INACTIVE_HOLD_MS = 3500
@@ -32,9 +35,11 @@ export function useAutoHideChrome(
   const inactiveHoldMs = options?.inactiveHoldMs ?? DEFAULT_INACTIVE_HOLD_MS
   const leaveDelayMs = options?.leaveDelayMs ?? DEFAULT_LEAVE_DELAY_MS
   const zonePx = options?.zonePx ?? DEFAULT_ZONE_PX
+  const containerRef = options?.containerRef
+  const initialVisible = options?.initialVisible ?? true
 
-  const [visible, setVisible] = useState(true)
-  const visibleRef = useRef(true)
+  const [visible, setVisible] = useState(initialVisible)
+  const visibleRef = useRef(visible)
   visibleRef.current = visible
   const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const holdsRef = useRef<Set<HoldReason>>(new Set())
@@ -64,42 +69,63 @@ export function useAutoHideChrome(
     [clearTimer, inactiveHoldMs],
   )
 
-  // Mode changes: windowed = always visible; entering fullscreen = show, then count down dedicated timer
+  // Mode changes: disabled = always visible; enabled = respect initialVisible and count down
   useEffect(() => {
     holdsRef.current.clear()
     inZoneRef.current = false
     lastPtRef.current = null
     hasMovedSinceRevealRef.current = false
-    setVisible(true)
+    setVisible(initialVisible)
     if (enabled) {
-      startCountdown(inactiveHoldMs)
+      if (initialVisible) {
+        startCountdown(inactiveHoldMs)
+      } else {
+        clearTimer()
+      }
     } else {
       clearTimer()
     }
     return clearTimer
-  }, [enabled, startCountdown, clearTimer, inactiveHoldMs])
+  }, [enabled, initialVisible, startCountdown, clearTimer, inactiveHoldMs])
 
   const onPointerMove = useCallback(
     (e: { clientX: number; clientY: number }) => {
       if (!enabledRef.current) return
       const prev = lastPtRef.current
-      if (!prev) {
-        lastPtRef.current = { x: e.clientX, y: e.clientY }
-        return
-      }
       if (
+        prev &&
         Math.abs(e.clientX - prev.x) < MOVE_EPSILON &&
         Math.abs(e.clientY - prev.y) < MOVE_EPSILON
       ) {
         return
       }
       lastPtRef.current = { x: e.clientX, y: e.clientY }
-      hasMovedSinceRevealRef.current = true
+      if (prev) {
+        hasMovedSinceRevealRef.current = true
+      }
 
-      const nowInZone =
-        edge === "top"
-          ? e.clientY <= zonePx
-          : e.clientY >= window.innerHeight - zonePx
+      let nowInZone = false
+      if (containerRef) {
+        const el = containerRef.current
+        if (!el) return
+        const rect = el.getBoundingClientRect()
+        const insidePane =
+          e.clientX >= rect.left &&
+          e.clientX <= rect.right &&
+          e.clientY >= rect.top &&
+          e.clientY <= rect.bottom
+        if (insidePane) {
+          nowInZone =
+            edge === "top"
+              ? e.clientY <= rect.top + zonePx
+              : e.clientY >= rect.bottom - zonePx
+        }
+      } else {
+        nowInZone =
+          edge === "top"
+            ? e.clientY <= zonePx
+            : e.clientY >= window.innerHeight - zonePx
+      }
 
       const entered = nowInZone && !inZoneRef.current
       const left = !nowInZone && inZoneRef.current
@@ -116,7 +142,7 @@ export function useAutoHideChrome(
         }
       }
     },
-    [edge, startCountdown, zonePx, inactiveHoldMs, leaveDelayMs],
+    [edge, containerRef, startCountdown, zonePx, inactiveHoldMs, leaveDelayMs],
   )
 
   useEffect(() => {
@@ -170,6 +196,15 @@ export function useAutoHideChrome(
     startCountdown(inactiveHoldMs)
   }, [startCountdown, inactiveHoldMs])
 
+  const hide = useCallback(() => {
+    clearTimer()
+    holdsRef.current.clear()
+    inZoneRef.current = false
+    lastPtRef.current = null
+    hasMovedSinceRevealRef.current = false
+    setVisible(false)
+  }, [clearTimer])
+
   const surfaceProps = {
     onPointerEnter: () => {
       if (hasMovedSinceRevealRef.current) {
@@ -200,6 +235,7 @@ export function useAutoHideChrome(
     hold,
     release,
     reveal,
+    hide,
     toggleManual,
     surfaceProps,
   }

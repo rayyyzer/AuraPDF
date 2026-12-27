@@ -1,22 +1,23 @@
 <div align="center">
 
-<img src="./app-icon.png" alt="AuraPDF Logo" width="108" height="108" style="border-radius: 24px; box-shadow: 0 12px 32px rgba(0,0,0,0.25);" />
+<img src="./app-icon.png" alt="AuraPDF Logo" width="108" height="108" style="border-radius: 24px;" />
 
 # AuraPDF
 
-**The high-performance, distraction-free native PDF studio for Windows.**
+**A calm, native PDF studio for Windows — built on Rust and PDFium.**
 
-[![Release](https://img.shields.io/github/v/release/rayyyzer/AuraPDF?color=d4af6a&label=release&style=flat-square)](https://github.com/rayyyzer/AuraPDF/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B%20%7C%20x64-blue?style=flat-square)](https://github.com/rayyyzer/AuraPDF/releases/latest)
-[![Backend](https://img.shields.io/badge/engine-Rust%20%2B%20PDFium-orange?style=flat-square)](https://pdfium.googlesource.com/pdfium/)
-[![Frontend](https://img.shields.io/badge/ui-Tauri%20v2%20%2B%20React%2019-61dafb?style=flat-square)](https://tauri.app/)
-[![License](https://img.shields.io/badge/license-MIT%20%2F%20Vendored-green?style=flat-square)](./THIRD_PARTY_NOTICES.md)
+[![Release](https://img.shields.io/github/v/release/rayyyzer/AuraPDF?color=34A39C&label=release&style=flat-square)](https://github.com/rayyyzer/AuraPDF/releases/latest)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2B%20%7C%20x64-0E6A6C?style=flat-square)](https://github.com/rayyyzer/AuraPDF/releases/latest)
+[![Backend](https://img.shields.io/badge/engine-Rust%20%2B%20PDFium-152B33?style=flat-square)](https://pdfium.googlesource.com/pdfium/)
+[![Frontend](https://img.shields.io/badge/ui-Tauri%20v2%20%2B%20React%2019-21404A?style=flat-square)](https://tauri.app/)
+[![License](https://img.shields.io/badge/license-MIT%20%2F%20Vendored-1C3740?style=flat-square)](./THIRD_PARTY_NOTICES.md)
 
 <p align="center">
+  <a href="https://rayyyzer.github.io/AuraPDF/">Website</a> •
   <a href="#quick-install">Download</a> •
   <a href="#features">Features</a> •
-  <a href="#architecture">Architecture</a> •
   <a href="#shortcuts">Shortcuts</a> •
+  <a href="#architecture">Architecture</a> •
   <a href="#building-from-source">Build from Source</a>
 </p>
 
@@ -25,69 +26,80 @@
 </div>
 
 <p align="center">
-  <img src="./docs/images/dashboard-showcase.png" alt="AuraPDF Dashboard & Library" width="850" style="border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,0.3);" />
+  <img src="./docs/images/dashboard-showcase.png" alt="AuraPDF Home Dashboard in Lagoon Dark theme" width="880" />
 </p>
 
 ## Why AuraPDF?
 
-Enterprise PDF suites have become heavy, bloated, and subscription-gated. Web-based readers suffer from sluggish scrolling on 500-page papers and leak your documents to third-party clouds.
+Most PDF readers are either bloated subscription suites or sluggish browser wrappers that upload your files to someone else's server.
 
-**AuraPDF** is engineered from first principles as an editorial reading and annotation environment:
-- **100% Local & Private**: No telemetry, no accounts, no cloud dependencies. Your books, medical records, and research never leave your drive.
-- **Bare-Metal Speed**: Google’s native **PDFium** C++ engine compiled with Rust bindings drives rendering through zero-copy shared memory.
-- **Stationery-Grade Annotations**: Highlighters multiply naturally into page pixels; freehand ink uses cubic Bézier curves; annotations serialize into genuine PDF appearance streams readable in Adobe Acrobat, Apple Books, and Edge.
-- **Hybrid Local OCR**: Scanned documents automatically corroborate text between the native **Windows.Media.Ocr** engine and bundled **Tesseract 5**.
+**AuraPDF** stays small, fast, and strictly local:
+- **100% Local & Offline**: No accounts, no telemetry, no cloud sync, and no external CDN or font requests. All typography (`Instrument Serif`, `Inter`, `JetBrains Mono`) is bundled locally under a strict CSP.
+- **Native PDFium + Rust**: Rendering, text extraction, full-text search, link parsing, form reading, and page manipulation run through Google's **PDFium** engine in Rust.
+- **Real PDF Output**: Annotations, ink strokes, highlights, and filled form fields write directly into portable PDF files that open cleanly in Acrobat, Edge, Preview, and Chrome.
+- **Single-Instance Windows Integration**: Opening PDFs from File Explorer hands them off to the running AuraPDF window as new tabs over authenticated loopback IPC.
 
 ---
 
 ## Features
 
-### ⚡ Bare-Metal Native Rendering
-* **Decoupled Scroll Pipeline**: Continuous reading navigation runs on a unidirectional scroll controller, completely free of React re-render lag.
-* **Low-Latency Virtualization**: Only active viewport pages and adjacent lookaheads are kept in GPU memory. Jump 100 pages instantly without freezing the thread.
-* **Multi-Tab Workspace**: Open dozens of heavy documents side-by-side with instantaneous tab switching and native drag-and-drop tab reordering.
+### Reading, Navigation & Split View
+- **Decoupled Continuous Scrolling**: Virtualized page rendering keeps memory bounded across 300+ page documents, with directional idle prefetch and cancellation for fast scrubbing.
+- **Four Reading Layouts**: Single page, Two-page spread, Continuous, and Two-page continuous — plus focal pinch-to-zoom and `Ctrl + Wheel` zooming.
+- **Side-by-Side Split View**: Read two PDFs independently with a resizable divider, independent zoom, quick pane swap, and optional synchronized scrolling.
+- **Links, History & Password Unlock**: Clickable internal and validated external hyperlinks, per-document Back/Forward history (`Alt+Left` / `Alt+Right`), and inline in-memory unlock for encrypted PDFs (passwords are never logged or saved to SQLite).
 
 <p align="center">
-  <img src="./docs/images/reader-showcase.png" alt="AuraPDF Document View" width="850" style="border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,0.3);" />
+  <img src="./docs/images/reader-showcase.png" alt="AuraPDF Reader with Pages thumbnail sidebar and floating controls" width="880" />
 </p>
 
-### ✍️ Tactile Vector Annotations
-* **Chisel Highlighter & Freehand Pen**: Multiple line weights, opacity controls, and custom palettes.
-* **Sticky Notes**: Pin expandable notes anywhere on the page canvas.
-* **Vector Eraser**: Erase individual strokes without degrading underlying PDF typography.
-* **Round-Trip PDF Export**: Annotations aren’t trapped in an app database—export a flattened or vector-annotated PDF that opens seamlessly in Adobe Acrobat, PDF-XChange, or macOS Preview.
+### Library & Selection Mode
+- **Smart Collections**: Organize PDFs into folders, filter by Favorites or folder chips, sort by last opened, title, or true byte size, and run instant global search (`Ctrl + K`).
+- **Selection Mode**: Click a card's selection circle to enter Selection Mode — subsequent clicks toggle items directly, `Shift + Click` selects contiguous ranges, and `Ctrl + A` selects all visible documents.
+- **Floating Action Dock**: Batch Favorite/Unfavorite, Move to folder, Create Folder from Selection, or Delete from a single elevated bottom dock (`Esc` clears cleanly).
 
 <p align="center">
-  <img src="./docs/images/annotations-showcase.png" alt="Annotation Options & Palette" width="420" style="border-radius: 8px;" />
+  <img src="./docs/images/library-showcase.png" alt="AuraPDF Library Grid with Selection Mode action dock" width="880" />
+</p>
+
+### Vector Annotations & Print Preview
+- **Chisel Highlighter, Freehand Pen & Shapes**: Multiply-blended chisel highlights, smoothed Bézier ink, shapes, and draggable sticky notes with undo/redo and a vector eraser.
+- **Interactive AcroForms & Page Organizer**: Fill text, multiline, checkbox, radio, combo, and list fields with save/flatten copy options. Reorder, rotate, delete, insert, merge, extract, or split pages visually without overwriting the source PDF.
+- **Dedicated Print Engine**: Live sheet preview with page ranges (`1-5, 8, 11-13`), orientation options, and composited annotations sent straight to the Windows print spooler.
+
+<p align="center">
+  <img src="./docs/images/annotations-showcase.png" alt="AuraPDF Annotation tools with highlight, ink, and sticky note" width="430" />
   &nbsp;&nbsp;
-  <img src="./docs/images/print-showcase.png" alt="Dedicated In-App Print Engine" width="420" style="border-radius: 8px;" />
+  <img src="./docs/images/print-showcase.png" alt="AuraPDF Print Preview modal" width="430" />
 </p>
 
-### 🔍 Hybrid Local OCR
-* Dual-engine OCR architecture compares native **Windows Media OCR** with bundled **Tesseract 5 (Leptonica)**.
-* Extract, select, and copy text from scanned photocopies, vintage textbooks, and image-only slides with pixel-accurate bounding rects.
+### Hybrid Local OCR
+- Combines native **Windows Media OCR** with bundled **Tesseract 5 (Leptonica)** so scanned PDFs and image-only slides become selectable, searchable text without leaving your machine.
 
-### 🖨️ Dedicated Print Engine
-* Composites vector strokes, notes, and PDF pages into an off-screen print root.
-* Custom page ranges (`1-5, 8, 11-13`) and live high-resolution print previews before handing off to the Windows spooler.
+### Editorial Themes & Reading Surfaces
+Four color themes paired with **Dark**, **True AMOLED**, and **Light** modes — plus **Original**, **Sepia**, and **Dark Page** PDF paper surfaces:
+- **Lagoon** *(default)* — Dark `#08141A` / `#34A39C`, Light `#EBF2F1` / `#0E6A6C`
+- **Mirage** — Dark `#15100B` / `#D9963F`, Light `#F6EFE4` / `#9C4F0E`
+- **Twilight** — Dark `#0F0D1A` / `#8E86D8`, Light `#F0EEF6` / `#4F44A0`
+- **Garnet** — Dark `#160B0E` / `#D8697F`, Light `#F8EEF0` / `#93203B`
 
-### 🎨 Editorial Studio Aesthetic
-Crafted with typographic warmth inspired by modern editorial tools:
-* **Dark Obsidian**: Deep warm black surfaces (`#0E0E0D`–`#161614`) that soften eye fatigue during late-night study sessions.
-* **True AMOLED**: Pure `#000000` pitch backgrounds for OLED displays.
-* **Alabaster Light**: Soft, warm paper tones (`#F8F6F1`) paired with subtle champagne ivory accents (`#D4AF6A`).
+<p align="center">
+  <img src="./docs/images/themes-light.png" alt="AuraPDF Lagoon Light theme on Home Dashboard" width="880" />
+</p>
 
 ---
 
 ## Quick Install
 
-Download the latest installer for Windows 10/11 (64-bit):
+Download the **v1.0.0** installer for Windows 10/11 (64-bit) — or visit the [AuraPDF website](https://rayyyzer.github.io/AuraPDF/):
 
-* **[Download Setup (.exe)](https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64-setup.exe)** — Standalone NSIS installer (~20 MB)
-* **[Download Enterprise (.msi)](https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64_en-US.msi)** — WiX Windows Installer package (~27 MB)
+* **[Download Setup (.exe)](https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64-setup.exe)** — Standalone NSIS installer (22.1 MB)
+* **[Download Enterprise (.msi)](https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64_en-US.msi)** — WiX Windows Installer package (29.7 MB)
+
+Verify downloads against `SHA256SUMS.txt` attached to the [GitHub Release](https://github.com/rayyyzer/AuraPDF/releases/latest).
 
 > **Note on Windows SmartScreen**:  
-> AuraPDF is currently unsigned. If you see *"Windows protected your PC"* on first launch, click **More info → Run anyway**.
+> AuraPDF is currently unsigned. If Windows shows *"Windows protected your PC"* on first launch, click **More info → Run anyway**.
 
 ---
 
@@ -96,40 +108,53 @@ Download the latest installer for Windows 10/11 (64-bit):
 | Key | Action |
 |---|---|
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | Open local PDF file |
-| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search in current document |
-| <kbd>Ctrl</kbd> + <kbd>P</kbd> | Open print studio |
+| <kbd>Ctrl</kbd> + <kbd>K</kbd> | Global Library Search (from Home / Library / Folders) |
+| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search inside current document |
+| <kbd>Ctrl</kbd> + <kbd>P</kbd> | Open print preview |
 | <kbd>Ctrl</kbd> + <kbd>W</kbd> | Close active tab |
-| <kbd>V</kbd> | Cursor / Select text |
-| <kbd>H</kbd> | Chisel Highlighter |
-| <kbd>D</kbd> | Freehand Pen tool |
-| <kbd>N</kbd> | Sticky Note |
-| <kbd>E</kbd> | Eraser |
-| <kbd>B</kbd> | Toggle Bookmark |
-| <kbd>P</kbd> / <kbd>O</kbd> | Toggle Pages & Outline Drawer |
-| <kbd>F</kbd> | Toggle Pro Reader (Distraction-Free Mode) |
-| <kbd>Ctrl</kbd> + <kbd>1</kbd>–<kbd>4</kbd> | Switch Layout (Single, Two-Page, Continuous, Two-Page Continuous) |
-| <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>−</kbd> | Zoom in / Zoom out |
-| <kbd>Ctrl</kbd> + <kbd>0</kbd> | Fit page |
-| Trackpad / Touchscreen Pinch | Fluid focal pinch-to-zoom |
+| <kbd>V</kbd> / <kbd>H</kbd> / <kbd>D</kbd> / <kbd>N</kbd> / <kbd>E</kbd> | Select / Highlighter / Pen / Sticky Note / Eraser |
+| <kbd>B</kbd> | Toggle bookmark on current page |
+| <kbd>P</kbd> | Toggle Pages & Bookmarks sidebar |
+| <kbd>F</kbd> | Toggle Pro Reader (distraction-free mode) |
+| <kbd>\</kbd> | Manual hide / show chrome in Pro Reader mode |
+| <kbd>F11</kbd> | Toggle window fullscreen |
+| <kbd>Alt</kbd> + <kbd>←</kbd> / <kbd>→</kbd> | Navigate back / forward through link & outline history |
+| <kbd>Ctrl</kbd> + <kbd>1</kbd>–<kbd>4</kbd> | Switch layout (Single, Two-Page, Continuous, Two-Page Continuous) |
+| <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd> | Zoom in / Zoom out / Fit page |
+| <kbd>Ctrl</kbd> + <kbd>A</kbd> | Select all visible documents in Library |
+| <kbd>Shift</kbd> + Click | Range-select documents in Selection Mode |
+| <kbd>Esc</kbd> | Close active dialog/menu or exit Selection Mode |
+| Trackpad / Touchscreen Pinch | Focal pinch-to-zoom |
 
 ---
 
 ## Architecture
 
 ```
-AuraPDF Architecture
-├── src/                          # Frontend (React 19, TypeScript, Tailwind CSS)
-│   ├── components/reader/        # Virtualized ContinuousView, PageCard, SvgAnnotationLayer
-│   ├── components/library/       # Library grid, search, collections, recent documents
-│   ├── services/pdf/             # NativePdfEngine RPC, geometry transforms, selection assembly
-│   └── stores/                   # Local state & annotation stores
+AuraPDF/
+├── docs/                          # GitHub Pages landing site, offline fonts & v1.0 screenshots
+├── src/                           # Frontend (React 19, TypeScript, Tailwind CSS v4)
+│   ├── components/library/        # Home, Library, Search, Folders, FolderDialog
+│   ├── components/reader/         # PdfReader, ContinuousView, PageCard, SvgAnnotationLayer,
+│   │                              # FormFieldLayer, LinkOverlayLayer, PageOrganizerModal,
+│   │                              # PrintPreview, InspectorDrawer, ReaderToolbar
+│   ├── components/settings/       # Themes, surface, accessibility & shortcuts settings
+│   ├── hooks/reader/              # Search, zoom, annotations, shortcuts hooks
+│   ├── services/pdf/              # NativePdfEngine IPC bridge, LRU cache, geometry, export
+│   ├── services/db/               # Local SQLite persistence & debounced reader-state sync
+│   └── stores/                    # Zustand app & annotation stores
 │
-├── src-tauri/                    # Native Backend (Rust, Tauri v2)
-│   ├── src/pdf.rs                # PDFium FFI engine (renderPage, getPageMeta, text extraction)
-│   ├── src/ocr.rs                # Dual OCR pipeline (WinRT OCR + Tesseract 5 / Leptonica)
-│   ├── src/export.rs             # Vector annotation injection & PDF saving
-│   ├── src/single_instance.rs    # Named-pipe IPC for Explorer file associations
-│   └── bin/                      # Bundled runtime binaries (PDFium, Tesseract, MinGW DLLs)
+└── src-tauri/                     # Native Backend (Rust, Tauri v2)
+    ├── src/pdf/                   # Modular PDFium engine (render, text, search, links)
+    ├── src/ocr/                   # Hybrid WinRT OCR + Tesseract 5 / Leptonica pipeline
+    ├── src/forms.rs               # AcroForm inspection, value fill & flattening
+    ├── src/inspect.rs             # Embedded markup & signature metadata inspection
+    ├── src/organize.rs            # Atomic reorder, rotate, split, merge & extract
+    ├── src/export.rs              # Vector annotation serialization into PDF output
+    ├── src/single_instance.rs     # Authenticated loopback IPC for Explorer tab handoff
+    ├── src/window_state.rs        # Multi-monitor mixed-DPI window geometry persistence
+    ├── src/win_assoc.rs           # Windows Shell file associations & AUMID registration
+    └── bin/                       # Bundled runtime binaries (PDFium, Tesseract, MinGW DLLs)
 ```
 
 ---
@@ -137,37 +162,30 @@ AuraPDF Architecture
 ## Building from Source
 
 ### Prerequisites
-1. [Node.js](https://nodejs.org/) (v20+ recommended) & [pnpm](https://pnpm.io/) (`corepack enable pnpm`)
+1. [Node.js](https://nodejs.org/) (v20+) & [pnpm](https://pnpm.io/) (`corepack enable pnpm`)
 2. [Rust](https://rustup.rs/) (stable toolchain)
 3. Windows 10/11 x64
 
 ### Steps
 ```powershell
-# 1. Clone the repository
 git clone https://github.com/rayyyzer/AuraPDF.git
 cd AuraPDF
 
-# 2. Install dependencies
 pnpm install
+pnpm tauri dev          # Development mode with hot reload
 
-# 3. Run development mode (hot-reloads both Vite & Tauri)
-pnpm tauri dev
+pnpm typecheck          # TypeScript check
+pnpm test:rs            # Rust unit tests
+pnpm test:selection     # Text selection checks
+pnpm test:zoom          # Zoom geometry checks
 
-# 4. Run tests
-pnpm typecheck
-pnpm test:rs
-pnpm test:selection
-pnpm test:zoom
-
-# 5. Build production installers
-pnpm tauri build
+pnpm tauri build        # Production installers
 ```
 
-The output installers will be placed under:
-`src-tauri/target/release/bundle/nsis/` and `src-tauri/target/release/bundle/msi/`.
+Installers are written to `src-tauri/target/release/bundle/nsis/` and `src-tauri/target/release/bundle/msi/`.
 
 ---
 
 ## Licenses & Third-Party Notices
 
-AuraPDF is open-source software. All bundled third-party libraries (PDFium, Tesseract OCR, Leptonica, MinGW runtime, and image codecs) are documented in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and mapped in [`src-tauri/bin/LICENSES/MANIFEST.md`](./src-tauri/bin/LICENSES/MANIFEST.md). Canonical license texts are included in all distribution packages.
+AuraPDF is open-source software. Bundled third-party libraries (PDFium, Tesseract OCR, Leptonica, MinGW runtime, and image codecs) are documented in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) and [`src-tauri/bin/LICENSES/MANIFEST.md`](./src-tauri/bin/LICENSES/MANIFEST.md). Canonical license texts ship inside every release package.

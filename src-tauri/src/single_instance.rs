@@ -1,5 +1,5 @@
 use crate::launch::{enqueue_launch_items, extract_launch_items_from_args};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -73,12 +73,15 @@ pub fn try_forward_to_endpoint(
     let Ok(info) = serde_json::from_str::<EndpointInfo>(&raw) else {
         return false;
     };
-    if info.token != ipc_token() {
+    if info.token.trim().is_empty() {
         return false;
     }
     let Ok(sock_addr) = info.addr.parse::<SocketAddr>() else {
         return false;
     };
+    if !sock_addr.ip().is_loopback() {
+        return false;
+    }
 
     let Ok(mut stream) = TcpStream::connect_timeout(&sock_addr, Duration::from_millis(350)) else {
         return false;
@@ -87,7 +90,7 @@ pub fn try_forward_to_endpoint(
     let _ = stream.set_write_timeout(Some(Duration::from_millis(1200)));
 
     let payload = ForwardedInvocation {
-        token: ipc_token().to_string(),
+        token: info.token,
         args: args.to_vec(),
         cwd: cwd.map(|p| p.to_string_lossy().to_string()),
     };
@@ -147,8 +150,9 @@ fn handle_incoming_invocation(mut stream: TcpStream, app_handle: &AppHandle) {
 
     let mut line = String::new();
     {
-        let mut reader = BufReader::new(&mut stream);
-        if reader.read_line(&mut line).is_err() {
+        let mut limited = (&stream).take(65536);
+        let mut reader = BufReader::new(&mut limited);
+        if reader.read_line(&mut line).is_err() || (line.len() >= 65536 && !line.ends_with('\n')) {
             return;
         }
     }
@@ -244,6 +248,70 @@ mod tests {
         assert_eq!(drained.len(), 1);
         match &drained[0] {
             LaunchItem::Valid(v) => assert_eq!(v.name, "forwarded sample.pdf"),
+            other => panic!("Unexpected item: {:?}", other),
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_single_instance_cross_process_distinct_tokens() {
+        let _ = drain_launch_items();
+        let temp_dir = std::env::temp_dir().join("aurapdf_test_ipc_distinct");
+        let _ = std::fs::create_dir_all(&temp_dir);
+        let endpoint_path = temp_dir.join("instance_distinct.json");
+        let pdf_path = temp_dir.join("cross process.pdf");
+        {
+            let mut f = File::create(&pdf_path).unwrap();
+            f.write_all(b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF").unwrap();
+        }
+
+        let distinct_primary_token = "primary-process-token-distinct-1234";
+        assert_ne!(distinct_primary_token, ipc_token());
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let info = EndpointInfo {
+            addr: addr.to_string(),
+            pid: std::process::id(),
+            token: distinct_primary_token.to_string(),
+        };
+        std::fs::write(&endpoint_path, serde_json::to_string(&info).unwrap()).unwrap();
+
+        let server_thread = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut line = String::new();
+                {
+                    let mut limited = (&stream).take(65536);
+                    let mut reader = BufReader::new(&mut limited);
+                    reader.read_line(&mut line).unwrap();
+                }
+                let inv: ForwardedInvocation = serde_json::from_str(line.trim()).unwrap();
+                assert_eq!(
+                    inv.token, distinct_primary_token,
+                    "Secondary instance must forward primary's endpoint token"
+                );
+                let items = extract_launch_items_from_args(&inv.args, None);
+                enqueue_launch_items(items);
+                stream.write_all(b"ACK\n").unwrap();
+            }
+        });
+
+        let args = vec![
+            "AuraPDF.exe".to_string(),
+            pdf_path.to_string_lossy().to_string(),
+        ];
+        let forwarded = try_forward_to_endpoint(&endpoint_path, &args, None);
+        assert!(
+            forwarded,
+            "Secondary instance must succeed even when endpoint token differs from local ipc_token()"
+        );
+
+        server_thread.join().unwrap();
+        let drained = drain_launch_items();
+        assert_eq!(drained.len(), 1);
+        match &drained[0] {
+            LaunchItem::Valid(v) => assert_eq!(v.name, "cross process.pdf"),
             other => panic!("Unexpected item: {:?}", other),
         }
 

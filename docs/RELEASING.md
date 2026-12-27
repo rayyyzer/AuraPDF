@@ -77,7 +77,7 @@ Click **More info → Run anyway**. It is a one-time prompt.
 - <bullet list>
 
 ### Known limitations
-- Password-protected PDFs are detected but cannot be opened yet.
+- Saving/exporting a filled form or annotated copy from a password-protected PDF writes an unencrypted copy via PDFium (keeping the original encrypted file untouched).
 - Handwriting and maths/formula recognition are not supported.
 ```
 
@@ -92,7 +92,7 @@ On a machine that has never run AuraPDF, with no developer tools installed:
    match the page?**
 3. Open a **born-digital** PDF. Select and copy text — it should be exact, with no OCR
    involvement.
-4. Open a **password-protected** PDF. It must say so clearly.
+4. Open a **password-protected** PDF: confirm the inline password prompt appears, an incorrect password shows an error without closing the tab, the correct password unlocks the document cleanly (in memory only), and closing the tab clears the password.
 5. Highlight something, quit, reopen — is the highlight there?
 6. ⋯ → **Export annotated copy**, open the result in Edge or Acrobat — are the highlights
    really in the file?

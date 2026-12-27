@@ -14,9 +14,9 @@ const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "aurapdf-selection-"))
 
 try {
   execFileSync(
-    process.platform === "win32" ? "npx.cmd" : "npx",
+    process.execPath,
     [
-      "tsc",
+      path.join(root, "node_modules/typescript/bin/tsc"),
       path.join(root, "src/services/pdf/selectionText.ts"),
       "--outDir",
       outDir,
@@ -26,7 +26,7 @@ try {
       "es2020",
       "--skipLibCheck",
     ],
-    { cwd: root, stdio: "pipe", shell: process.platform === "win32" },
+    { cwd: root, stdio: "pipe", shell: false },
   )
 
   const modulePath = path.join(

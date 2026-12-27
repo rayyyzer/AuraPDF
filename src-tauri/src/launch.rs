@@ -116,7 +116,20 @@ pub fn clean_cli_path_arg(raw: &str) -> Option<String> {
         }
     } else if let Some(rest) = trimmed.strip_prefix("file://") {
         let decoded = percent_decode(rest);
-        return Some(decoded.replace('/', std::path::MAIN_SEPARATOR_STR));
+        #[cfg(windows)]
+        {
+            if decoded.len() >= 10 && decoded[..10].eq_ignore_ascii_case("localhost/") {
+                return Some(decoded[10..].replace('/', "\\"));
+            }
+            if decoded.starts_with("\\\\") || decoded.starts_with("//") {
+                return Some(decoded.replace('/', "\\"));
+            }
+            return Some(format!("\\\\{}", decoded.replace('/', "\\")));
+        }
+        #[cfg(not(windows))]
+        {
+            return Some(decoded.replace('/', std::path::MAIN_SEPARATOR_STR));
+        }
     }
 
     Some(trimmed.to_string())
@@ -317,5 +330,24 @@ mod tests {
         assert!(matches!(items[1], LaunchItem::Invalid { .. }));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_unc_file_uri_cleaning() {
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                clean_cli_path_arg("file://fileserver/docs/My%20Report.pdf").as_deref(),
+                Some(r"\\fileserver\docs\My Report.pdf")
+            );
+            assert_eq!(
+                clean_cli_path_arg("file://localhost/C:/Docs/a.pdf").as_deref(),
+                Some(r"C:\Docs\a.pdf")
+            );
+            assert_eq!(
+                clean_cli_path_arg("file:///C:/Docs/a.pdf").as_deref(),
+                Some(r"C:\Docs\a.pdf")
+            );
+        }
     }
 }

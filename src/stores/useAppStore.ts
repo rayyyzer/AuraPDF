@@ -1,6 +1,7 @@
 import { create } from "zustand"
-import type { View, ThemeMode, ColorTheme, Doc } from "../types"
-import { COLOR_THEMES } from "../theme"
+import type { View, ThemeMode, ColorTheme, PageAppearance, Doc } from "../types"
+import { COLOR_THEMES, LEGACY_COLOR_THEME_MAP } from "../theme"
+import { resolveDocFolderId } from "../utils/documentMetadata"
 import { db } from "../services/db"
 import { getFileSize, isTauriContext } from "../services/tauri"
 
@@ -16,8 +17,48 @@ function loadColorTheme(): ColorTheme {
   try {
     const v = localStorage.getItem("aura:colorTheme")
     if (v && v in COLOR_THEMES) return v as ColorTheme
+    if (v && v in LEGACY_COLOR_THEME_MAP) {
+      const migrated = LEGACY_COLOR_THEME_MAP[v]
+      try {
+        localStorage.setItem("aura:colorTheme", migrated)
+      } catch {}
+      return migrated
+    }
   } catch {}
-  return "moon"
+  return "lagoon"
+}
+
+function loadPageAppearance(): PageAppearance {
+  try {
+    const v = localStorage.getItem("aura:pageAppearance")
+    if (v === "original" || v === "sepia" || v === "dark") return v
+  } catch {}
+  return "original"
+}
+
+export const DEFAULT_READER_SIDEBAR_WIDTH = 184
+export const MIN_READER_SIDEBAR_WIDTH = 156
+export const MAX_READER_SIDEBAR_WIDTH = 340
+
+export function clampReaderSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_READER_SIDEBAR_WIDTH
+  return Math.max(
+    MIN_READER_SIDEBAR_WIDTH,
+    Math.min(MAX_READER_SIDEBAR_WIDTH, Math.round(width)),
+  )
+}
+
+function loadReaderSidebarWidth(): number {
+  try {
+    const raw = localStorage.getItem("aura:readerSidebarWidth")
+    if (raw !== null) {
+      const parsed = Number(raw)
+      if (Number.isFinite(parsed)) {
+        return clampReaderSidebarWidth(parsed)
+      }
+    }
+  } catch {}
+  return DEFAULT_READER_SIDEBAR_WIDTH
 }
 
 function loadBooleanSetting(key: string, defaultValue: boolean): boolean {
@@ -35,6 +76,8 @@ interface AppState {
   themeMode: ThemeMode
   colorTheme: ColorTheme
   amoled: boolean
+  pageAppearance: PageAppearance
+  readerSidebarWidth: number
   reopenLastSession: boolean
   confirmBeforeDeleting: boolean
   reduceMotion: boolean
@@ -46,6 +89,8 @@ interface AppState {
   setThemeMode: (mode: ThemeMode) => void
   setColorTheme: (theme: ColorTheme) => void
   setAmoled: (amoled: boolean) => void
+  setPageAppearance: (pageAppearance: PageAppearance) => void
+  setReaderSidebarWidth: (width: number) => void
   setReopenLastSession: (reopen: boolean) => void
   setConfirmBeforeDeleting: (confirm: boolean) => void
   setReduceMotion: (reduce: boolean) => void
@@ -76,6 +121,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   themeMode: loadThemeMode(),
   colorTheme: loadColorTheme(),
   amoled: loadBooleanSetting("aura:amoled", false),
+  pageAppearance: loadPageAppearance(),
+  readerSidebarWidth: loadReaderSidebarWidth(),
   reopenLastSession: loadBooleanSetting("aura:reopenLastSession", true),
   confirmBeforeDeleting: loadBooleanSetting("aura:confirmBeforeDeleting", true),
   reduceMotion: loadBooleanSetting("aura:reduceMotion", false),
@@ -101,6 +148,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       localStorage.setItem("aura:amoled", String(amoled))
     } catch {}
     set({ amoled })
+  },
+  setPageAppearance: (pageAppearance) => {
+    try {
+      localStorage.setItem("aura:pageAppearance", pageAppearance)
+    } catch {}
+    set({ pageAppearance })
+  },
+  setReaderSidebarWidth: (width) => {
+    const clamped = clampReaderSidebarWidth(width)
+    try {
+      localStorage.setItem("aura:readerSidebarWidth", String(clamped))
+    } catch {}
+    set({ readerSidebarWidth: clamped })
   },
   setReopenLastSession: (reopenLastSession) => {
     try {
@@ -128,8 +188,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   createFolder: async (id: string, name: string) => {
     try {
       await db.createFolder(id, name)
-      const folders = await db.getFolders()
-      set({ folders })
+      const [folders, docs] = await Promise.all([db.getFolders(), db.getDocs()])
+      const reconciled = docs.map((doc) => {
+        const resolved = resolveDocFolderId(doc, folders)
+        return resolved ? { ...doc, folderId: resolved } : doc
+      })
+      set({ folders, documents: reconciled as Doc[] })
     } catch (e) {
       console.error(e)
       throw e
@@ -181,7 +245,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       )
       if (changed.length > 0) await db.saveDocs(changed)
       const folders = await db.getFolders()
-      set({ documents: refreshed as Doc[], folders })
+      const reconciled = refreshed.map((doc) => {
+        const resolved = resolveDocFolderId(doc, folders)
+        return resolved ? { ...doc, folderId: resolved } : doc
+      })
+      set({ documents: reconciled as Doc[], folders })
     } catch (e) {
       console.error(e)
     }
@@ -195,12 +263,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   toggleFavorite: async (docId: string) => {
+    const currentDoc = get().documents.find((d) => d.id === docId)
+    if (!currentDoc) return
+    const updated: Doc = {
+      ...currentDoc,
+      favorite: !currentDoc.favorite,
+      inLibrary: true,
+    }
+    set((state) => ({
+      documents: state.documents.map((d) => (d.id === docId ? updated : d)),
+    }))
     try {
-      const doc = get().documents.find((d) => d.id === docId)
-      if (!doc) return
-      await get().saveDocument({ ...doc, favorite: !doc.favorite })
+      await db.saveDoc(updated)
     } catch (e) {
-      console.error(e)
+      console.error("Failed to toggle favorite:", e)
+      await get().loadDocuments()
     }
   },
   setDocumentsFavorite: async (docIds: string[], favorite: boolean) => {

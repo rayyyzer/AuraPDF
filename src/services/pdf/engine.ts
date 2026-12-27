@@ -2,12 +2,20 @@ import { invoke } from "@tauri-apps/api/core"
 import { isUnreadable, type UnifiedTextSegment } from "./text"
 import { db } from "../db"
 import { getFileVersion, isTauriContext } from "../tauri"
+import type {
+  DocumentInspectionReport,
+  FormFieldDto,
+  FormFieldUpdate,
+  FormSaveResult,
+  PageSourceSpec,
+  PdfLinkItem,
+} from "../../types"
 
 /**
  * Must match `PIPELINE_VERSION` in `src-tauri/src/ocr.rs`. Cached OCR text stamped
  * with any other version is regenerated instead of being trusted.
  */
-export const OCR_PIPELINE_VERSION = "v7"
+export const OCR_PIPELINE_VERSION = "v8"
 
 export interface PageMeta {
   width: number
@@ -34,7 +42,35 @@ export class NativePdfEngine {
   private static openRequests = new Map<string, Promise<DocumentMeta>>()
   private static pageMetaCache = new Map<string, PageMeta>() // Keyed by `${id}-${pageIndex}`
   private static textLayerCache = new Map<string, UnifiedTextSegment[]>()
+  private static pageLinksCache = new Map<string, PdfLinkItem[]>()
+  private static pageFormFieldsCache = new Map<string, FormFieldDto[]>()
+  private static inspectionCache = new Map<string, DocumentInspectionReport>()
+  private static encryptedDocIds = new Set<string>()
+  private static encryptedListeners = new Set<() => void>()
   private static readonly maxTextLayerEntries = 8
+
+  public static markDocumentEncrypted(id: string): void {
+    if (!id || this.encryptedDocIds.has(id)) return
+    this.encryptedDocIds.add(id)
+    for (const listener of this.encryptedListeners) {
+      listener()
+    }
+  }
+
+  public static isDocumentEncrypted(id: string): boolean {
+    return this.encryptedDocIds.has(id)
+  }
+
+  public static getEncryptedDocumentIds(): ReadonlySet<string> {
+    return this.encryptedDocIds
+  }
+
+  public static subscribeEncryptedDocuments(listener: () => void): () => void {
+    this.encryptedListeners.add(listener)
+    return () => {
+      this.encryptedListeners.delete(listener)
+    }
+  }
 
   private static setCachedTextLayer(
     key: string,
@@ -70,18 +106,50 @@ export class NativePdfEngine {
   }
   private static renderCache = new Map<string, Uint8Array>()
   private static renderCacheBytes = 0
-  private static readonly maxRenderCacheEntries = 10
+  private static readonly maxRenderCacheEntries = 18
   private static readonly maxRenderCacheBytes = 96 * 1024 * 1024
   private static activeRenders = 0
   private static pendingRenders: Array<{
     key: string
+    id: string
     priority: number
+    run: () => Promise<Uint8Array>
+    consumers: Set<{
+      resolve: (value: Uint8Array) => void
+      reject: (reason?: unknown) => void
+      cleanup: () => void
+    }>
+    generation: number
+  }> = []
+  private static queuedRenders = new Map<
+    string,
+    {
+      key: string
+      id: string
+      priority: number
+      run: () => Promise<Uint8Array>
+      consumers: Set<{
+        resolve: (value: Uint8Array) => void
+        reject: (reason?: unknown) => void
+        cleanup: () => void
+      }>
+      generation: number
+    }
+  >()
+  private static readonly maxConcurrentRenders = 2
+  private static thumbnailCache = new Map<string, Uint8Array>()
+  private static thumbnailCacheBytes = 0
+  private static readonly maxThumbnailCacheEntries = 64
+  private static readonly maxThumbnailCacheBytes = 24 * 1024 * 1024
+  private static activeThumbnails = 0
+  private static readonly maxConcurrentThumbnails = 3
+  private static pendingThumbnails: Array<{
+    key: string
     run: () => Promise<Uint8Array>
     resolve: (value: Uint8Array) => void
     reject: (reason?: unknown) => void
   }> = []
-  private static queuedRenders = new Map<string, Promise<Uint8Array>>()
-  private static readonly maxConcurrentRenders = 2
+  private static queuedThumbnails = new Map<string, Promise<Uint8Array>>()
 
   private static withTimeout<T,>(
     operation: Promise<T>,
@@ -102,6 +170,7 @@ export class NativePdfEngine {
   public static async openDocument(
     id: string,
     path: string,
+    password?: string,
   ): Promise<DocumentMeta> {
     if (!isTauriContext()) {
       const meta = { id, num_pages: 5 }
@@ -123,18 +192,37 @@ export class NativePdfEngine {
     if (this.docCache.has(id)) {
       return this.docCache.get(id)!
     }
-    const existing = this.openRequests.get(id)
+    const existing = password === undefined ? this.openRequests.get(id) : undefined
     if (existing) return existing
     const generation = this.documentGenerations.get(id) ?? 0
     const request = this.withTimeout(
-      invoke<DocumentMeta>("pdf_open", { id, path }),
+      invoke<DocumentMeta>("pdf_open", {
+        id,
+        path,
+        password: password ?? null,
+      }),
       "Opening PDF",
     )
       .then((meta) => {
         if ((this.documentGenerations.get(id) ?? 0) === generation) {
           this.docCache.set(id, meta)
         }
+        if (password) {
+          this.markDocumentEncrypted(id)
+        }
         return meta
+      })
+      .catch((err) => {
+        const msg = String(
+          (err as { message?: unknown })?.message ?? err ?? "",
+        ).toUpperCase()
+        if (
+          msg.includes("PASSWORD_PROTECTED") ||
+          msg.includes("INCORRECT_PASSWORD")
+        ) {
+          this.markDocumentEncrypted(id)
+        }
+        throw err
       })
       .finally(() => {
         if (this.openRequests.get(id) === request) this.openRequests.delete(id)
@@ -163,17 +251,39 @@ export class NativePdfEngine {
     for (const key of this.textLayerCache.keys()) {
       if (key.startsWith(`${id}-`)) this.textLayerCache.delete(key)
     }
+    for (const key of this.pageLinksCache.keys()) {
+      if (key.startsWith(`${id}-`)) this.pageLinksCache.delete(key)
+    }
+    for (const key of this.pageFormFieldsCache.keys()) {
+      if (key.startsWith(`${id}-`)) this.pageFormFieldsCache.delete(key)
+    }
+    this.inspectionCache.delete(id)
     for (const key of this.inFlightOcr.keys()) {
       if (key.startsWith(`${id}-`)) this.inFlightOcr.delete(key)
     }
-    for (const task of [...this.pendingRenders]) {
-      if (task.key.startsWith(`${id}|`)) {
-        this.pendingRenders.splice(this.pendingRenders.indexOf(task), 1)
-        task.reject(new DOMException("Document changed", "AbortError"))
+    for (let i = this.pendingRenders.length - 1; i >= 0; i--) {
+      const task = this.pendingRenders[i]
+      if (task.id === id) {
+        this.pendingRenders.splice(i, 1)
+        this.queuedRenders.delete(task.key)
+        const err = new DOMException("Document changed", "AbortError")
+        for (const consumer of task.consumers) {
+          consumer.cleanup()
+          consumer.reject(err)
+        }
+        task.consumers.clear()
       }
     }
-    for (const key of this.queuedRenders.keys()) {
-      if (key.startsWith(`${id}|`)) this.queuedRenders.delete(key)
+    for (const [key, entry] of this.queuedRenders.entries()) {
+      if (entry.id === id) {
+        this.queuedRenders.delete(key)
+        const err = new DOMException("Document changed", "AbortError")
+        for (const consumer of entry.consumers) {
+          consumer.cleanup()
+          consumer.reject(err)
+        }
+        entry.consumers.clear()
+      }
     }
     for (const [key, bytes] of this.renderCache.entries()) {
       if (key.startsWith(`${id}|`)) {
@@ -182,6 +292,14 @@ export class NativePdfEngine {
       }
     }
     if (this.renderCacheBytes < 0) this.renderCacheBytes = 0
+    const thumbPrefix = `${id.toLowerCase()}|`
+    for (const [key, bytes] of this.thumbnailCache.entries()) {
+      if (key.startsWith(thumbPrefix)) {
+        this.thumbnailCacheBytes -= bytes.byteLength
+        this.thumbnailCache.delete(key)
+      }
+    }
+    if (this.thumbnailCacheBytes < 0) this.thumbnailCacheBytes = 0
     if (clearPersistedText) {
       try {
         await db.clearCachedPageText(id)
@@ -222,7 +340,7 @@ export class NativePdfEngine {
     if (!isTauriContext()) {
       const mockResult: UnifiedTextSegment[] = [
         {
-          id: `${id}:native:${pageIndex}:0`,
+          id: `${OCR_PIPELINE_VERSION}-${id}:native:${pageIndex}:0`,
           text: `AuraPDF Document Preview — Page ${pageIndex + 1}`,
           x: 54,
           y: 770,
@@ -231,7 +349,7 @@ export class NativePdfEngine {
           source: "native" as const,
         },
         {
-          id: `${id}:native:${pageIndex}:1`,
+          id: `${OCR_PIPELINE_VERSION}-${id}:native:${pageIndex}:1`,
           text: "High-performance vector rendering and precision annotations layer.",
           x: 54,
           y: 740,
@@ -249,7 +367,7 @@ export class NativePdfEngine {
     })
     const result = segments.map((segment, index) => ({
       ...segment,
-      id: `${id}:native:${pageIndex}:${index}`,
+      id: `${OCR_PIPELINE_VERSION}-${id}:native:${pageIndex}:${index}`,
       source: "native" as const,
     }))
     if ((this.documentGenerations.get(id) ?? 0) === generation) {
@@ -258,12 +376,56 @@ export class NativePdfEngine {
     return result
   }
 
+  private static textLayerListeners = new Set<
+    (docId: string, pageIndex: number, segments: UnifiedTextSegment[]) => void
+  >()
+
+  public static subscribeTextLayerUpdate(
+    listener: (
+      docId: string,
+      pageIndex: number,
+      segments: UnifiedTextSegment[],
+    ) => void,
+  ): () => void {
+    this.textLayerListeners.add(listener)
+    return () => {
+      this.textLayerListeners.delete(listener)
+    }
+  }
+
+  private static emitTextLayerUpdate(
+    docId: string,
+    pageIndex: number,
+    segments: UnifiedTextSegment[],
+  ): void {
+    for (const listener of this.textLayerListeners) {
+      try {
+        listener(docId, pageIndex, segments)
+      } catch {
+        // Ignore subscriber errors so one unmounting card never breaks others.
+      }
+    }
+  }
+
+  public static async pdfPageNeedsOcr(
+    id: string,
+    pageIndex: number,
+  ): Promise<boolean> {
+    if (!isTauriContext()) return false
+    try {
+      return await invoke<boolean>("pdf_page_needs_ocr", { id, pageIndex })
+    } catch {
+      return false
+    }
+  }
+
   private static inFlightOcr = new Map<string, Promise<UnifiedTextSegment[]>>()
 
   public static async ocrPageDirect(
     id: string,
     pageIndex: number,
   ): Promise<UnifiedTextSegment[]> {
+    if (!isTauriContext()) return []
     const key = `${id}-${pageIndex}-ocr`
     const cached = this.textLayerCache.get(key)
     if (cached) return cached
@@ -325,17 +487,22 @@ export class NativePdfEngine {
       if (cachedRow && cachedRow.segments.length > 0) {
         const cached = cachedRow.segments as UnifiedTextSegment[]
         const ocrSegments = cached.filter((segment) => segment.source === "ocr")
-        const matchesPipeline = ocrSegments.every((segment) =>
-          String(segment.id || "").startsWith(OCR_PIPELINE_VERSION),
+        const matchesPipeline = cached.every((segment) =>
+          String(segment.id || "").startsWith(`${OCR_PIPELINE_VERSION}-`),
         )
         const cachedChars = cached.reduce(
           (sum, segment) => sum + (segment.text || "").replace(/\s+/g, "").length,
           0,
         )
+        const isUnverifiedLowCharNative =
+          ocrSegments.length === 0 && cachedChars < 220
         if (
           matchesPipeline &&
           (cachedRow.manual ||
-            (ocrSegments.length > 0 ? cachedChars >= 15 : cachedChars >= 120))
+            (!isUnverifiedLowCharNative &&
+              (ocrSegments.length > 0
+                ? cachedChars >= 15
+                : cachedChars >= 220)))
         ) {
           this.setCachedTextLayer(hybridKey, cached)
           return cached
@@ -348,7 +515,7 @@ export class NativePdfEngine {
       )
     }
 
-    // 2. Fetch native text layer
+    // 2. Fetch word-granular native text layer
     const nativeSegments = await this.getTextLayer(id, pageIndex)
     if (!isCurrent()) return []
     const charCount = nativeSegments.reduce(
@@ -356,14 +523,13 @@ export class NativePdfEngine {
       0,
     )
 
-    // A real text layer wins outright.
-    //
-    // This used to require 120 characters. A title slide or a chart page with 40 real
-    // characters therefore fell through to OCR, which then replaced perfect vector text with
-    // recognised characters — the source of "Scanned · OCR" appearing on born-digital
-    // slides, and of the garbled words that came with it. 25 characters across 3 segments is
-    // already enough to prove the page has a genuine text layer, not a scan watermark.
-    if (charCount >= 25 && nativeSegments.length >= 3) {
+    // Detect pages that either have sparse native text (slides, scanned sheets, diagrams)
+    // or embed raster images / pasted tables without indexed text inside them.
+    const needsOcr =
+      charCount < 220 ? true : await this.pdfPageNeedsOcr(id, pageIndex)
+    if (!isCurrent()) return []
+
+    if (!needsOcr && nativeSegments.length >= 8) {
       void db
         .saveCachedPageText(id, pageIndex, "native", nativeSegments, fileVersion)
         .catch(() => {})
@@ -375,11 +541,12 @@ export class NativePdfEngine {
     if (charCount < 15) {
       try {
         const ocrSegments = await this.ocrPageDirect(id, pageIndex)
+        if (!isCurrent()) return []
         if (ocrSegments && ocrSegments.length > 0) {
           void db
             .saveCachedPageText(id, pageIndex, "ocr", ocrSegments, fileVersion)
             .catch(() => {})
-          if (isCurrent()) this.setCachedTextLayer(hybridKey, ocrSegments)
+          this.setCachedTextLayer(hybridKey, ocrSegments)
           return ocrSegments
         }
       } catch (err) {
@@ -388,16 +555,20 @@ export class NativePdfEngine {
           err,
         )
       }
+      if (nativeSegments.length > 0 && isCurrent()) {
+        this.setCachedTextLayer(hybridKey, nativeSegments)
+      }
       return nativeSegments
     }
 
-    // Sparse but real text (15..24 chars): keep the native words and only add OCR where it
-    // does not collide with them.
+    // Hybrid page (slides with headers/links + pasted images, or sparse native text):
+    // keep native word boxes and overlay non-colliding OCR words.
     try {
       const ocrSegments = await this.ocrPageDirect(id, pageIndex)
+      if (!isCurrent()) return []
       if (!ocrSegments || ocrSegments.length === 0) {
         if (nativeSegments.length > 0) {
-          if (isCurrent()) this.setCachedTextLayer(hybridKey, nativeSegments)
+          this.setCachedTextLayer(hybridKey, nativeSegments)
         }
         return nativeSegments
       }
@@ -431,12 +602,21 @@ export class NativePdfEngine {
       })
 
       void db
-        .saveCachedPageText(id, pageIndex, "hybrid", merged, fileVersion)
+        .saveCachedPageText(
+          id,
+          pageIndex,
+          nonCollidingOcr.length > 0 ? "hybrid" : "native",
+          merged,
+          fileVersion,
+        )
         .catch(() => {})
       if (isCurrent()) this.setCachedTextLayer(hybridKey, merged)
       return merged
     } catch (err) {
       console.warn(`[PDF_ENGINE] Hybrid OCR failed for page ${pageIndex}:`, err)
+      if (nativeSegments.length > 0 && isCurrent()) {
+        this.setCachedTextLayer(hybridKey, nativeSegments)
+      }
       return nativeSegments
     }
   }
@@ -477,9 +657,16 @@ export class NativePdfEngine {
     }
     const kept = existing.filter((segment) => !overlaps(segment, rect))
     const merged = [...kept, ...stamped]
+    merged.sort((a, b) => {
+      const lineA = Math.round(a.y / 8)
+      const lineB = Math.round(b.y / 8)
+      if (lineA !== lineB) return lineB - lineA
+      return a.x - b.x
+    })
 
     this.setCachedTextLayer(`${id}-${pageIndex}-hybrid`, merged)
     this.setCachedTextLayer(`${id}-${pageIndex}-ocr`, merged)
+    this.emitTextLayerUpdate(id, pageIndex, merged)
     void db
       .saveCachedPageText(
         id,
@@ -644,12 +831,63 @@ export class NativePdfEngine {
       this.pageMetaCache.set(key, meta)
       return meta
     }
+    const generation = this.documentGenerations.get(id) ?? 0
     const meta = await this.withTimeout(
       invoke<PageMeta>("pdf_get_page_meta", { id, pageIndex }),
       "Loading page metadata",
     )
-    this.pageMetaCache.set(key, meta)
+    if ((this.documentGenerations.get(id) ?? 0) === generation) {
+      this.pageMetaCache.set(key, meta)
+    }
     return meta
+  }
+
+  public static getCachedPageMeta(
+    id: string,
+    pageIndex: number,
+  ): PageMeta | undefined {
+    const key = `${id}-${pageIndex}`
+    if (this.pageMetaCache.has(key)) {
+      return this.pageMetaCache.get(key)
+    }
+    if (!isTauriContext()) {
+      const meta = { width: 595, height: 842 }
+      this.pageMetaCache.set(key, meta)
+      return meta
+    }
+    return undefined
+  }
+
+  public static getBestCachedRender(
+    id: string,
+    pageIndex: number,
+    scale: number,
+    rotation: number,
+  ): { bytes: Uint8Array; exact: boolean } | undefined {
+    const exactKey = `${id}|${pageIndex}|${scale}|${rotation}`
+    const exact = this.renderCache.get(exactKey)
+    if (exact) {
+      return { bytes: exact, exact: true }
+    }
+    const prefix = `${id}|${pageIndex}|`
+    const suffix = `|${rotation}`
+    let bestAbove: { scale: number; bytes: Uint8Array } | undefined
+    let bestBelow: { scale: number; bytes: Uint8Array } | undefined
+    for (const [k, v] of this.renderCache.entries()) {
+      if (!k.startsWith(prefix) || !k.endsWith(suffix)) continue
+      const scaleStr = k.slice(prefix.length, k.length - suffix.length)
+      const cachedScale = Number(scaleStr)
+      if (!Number.isFinite(cachedScale)) continue
+      if (cachedScale >= scale) {
+        if (!bestAbove || cachedScale < bestAbove.scale) {
+          bestAbove = { scale: cachedScale, bytes: v }
+        }
+      } else if (!bestBelow || cachedScale > bestBelow.scale) {
+        bestBelow = { scale: cachedScale, bytes: v }
+      }
+    }
+    const chosen = bestAbove ?? bestBelow
+    return chosen ? { bytes: chosen.bytes, exact: false } : undefined
   }
 
   public static getViewport(
@@ -663,6 +901,25 @@ export class NativePdfEngine {
       height: isLandscape ? meta.width * scale : meta.height * scale,
       scale,
       rotation,
+    }
+  }
+
+  public static cancelPendingRendersBelow(
+    id: string,
+    maxPriority: number,
+  ): void {
+    for (let i = this.pendingRenders.length - 1; i >= 0; i--) {
+      const task = this.pendingRenders[i]
+      if (task.id === id && task.priority <= maxPriority) {
+        this.pendingRenders.splice(i, 1)
+        this.queuedRenders.delete(task.key)
+        const err = new DOMException("Superseded", "AbortError")
+        for (const consumer of task.consumers) {
+          consumer.cleanup()
+          consumer.reject(err)
+        }
+        task.consumers.clear()
+      }
     }
   }
 
@@ -696,16 +953,56 @@ export class NativePdfEngine {
       this.renderCache.set(key, cached)
       return cached
     }
-    const queued = this.queuedRenders.get(key)
-    if (queued) return queued
+    if (signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError")
+    }
 
-    let cleanupAbort: (() => void) | undefined
-    const promise = new Promise<Uint8Array>((resolve, reject) => {
+    const existing = this.queuedRenders.get(key)
+    if (existing) {
+      return new Promise<Uint8Array>((resolve, reject) => {
+        const consumer = {
+          resolve,
+          reject,
+          cleanup: () => {},
+        }
+        const onAbort = () => {
+          existing.consumers.delete(consumer)
+          consumer.cleanup()
+          reject(new DOMException("Aborted", "AbortError"))
+          if (existing.consumers.size === 0) {
+            const idx = this.pendingRenders.indexOf(existing)
+            if (idx !== -1) {
+              this.pendingRenders.splice(idx, 1)
+              this.queuedRenders.delete(key)
+            }
+          }
+        }
+        if (signal) {
+          signal.addEventListener("abort", onAbort, { once: true })
+          consumer.cleanup = () => signal.removeEventListener("abort", onAbort)
+        }
+        existing.consumers.add(consumer)
+        if (priority > existing.priority) {
+          existing.priority = priority
+          if (this.pendingRenders.includes(existing)) {
+            this.pendingRenders.sort((a, b) => b.priority - a.priority)
+          }
+        }
+      })
+    }
+
+    return new Promise<Uint8Array>((resolve, reject) => {
       const generation = this.documentGenerations.get(id) ?? 0
-
       const task = {
         key,
+        id,
         priority,
+        generation,
+        consumers: new Set<{
+          resolve: (value: Uint8Array) => void
+          reject: (reason?: unknown) => void
+          cleanup: () => void
+        }>(),
         run: async () => {
           const response = await this.withTimeout(
             invoke<ArrayBuffer | number[]>("pdf_render_page", {
@@ -720,22 +1017,212 @@ export class NativePdfEngine {
             ? new Uint8Array(response)
             : new Uint8Array(response as number[])
         },
-        resolve: (bytes: Uint8Array) => {
-          if ((this.documentGenerations.get(id) ?? 0) === generation && bytes.byteLength <= this.maxRenderCacheBytes) {
-            const existing = this.renderCache.get(key)
+      }
+
+      const consumer = {
+        resolve,
+        reject,
+        cleanup: () => {},
+      }
+      const onAbort = () => {
+        task.consumers.delete(consumer)
+        consumer.cleanup()
+        reject(new DOMException("Aborted", "AbortError"))
+        if (task.consumers.size === 0) {
+          const idx = this.pendingRenders.indexOf(task)
+          if (idx !== -1) {
+            this.pendingRenders.splice(idx, 1)
+            this.queuedRenders.delete(key)
+          }
+        }
+      }
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true })
+        consumer.cleanup = () => signal.removeEventListener("abort", onAbort)
+      }
+      task.consumers.add(consumer)
+
+      this.queuedRenders.set(key, task)
+      this.pendingRenders.push(task)
+      this.pendingRenders.sort((a, b) => b.priority - a.priority)
+      this.pumpRenders()
+    })
+  }
+
+  private static pumpRenders() {
+    while (
+      this.activeRenders < this.maxConcurrentRenders &&
+      this.pendingRenders.length > 0
+    ) {
+      const request = this.pendingRenders.shift()!
+      this.activeRenders += 1
+      request
+        .run()
+        .then((bytes) => {
+          if (
+            (this.documentGenerations.get(request.id) ?? 0) ===
+              request.generation &&
+            bytes.byteLength <= this.maxRenderCacheBytes
+          ) {
+            const existing = this.renderCache.get(request.key)
             if (existing) {
               this.renderCacheBytes -= existing.byteLength
-              this.renderCache.delete(key)
+              this.renderCache.delete(request.key)
             }
-            this.renderCache.set(key, bytes)
+            this.renderCache.set(request.key, bytes)
             this.renderCacheBytes += bytes.byteLength
-            while (this.renderCache.size > this.maxRenderCacheEntries || this.renderCacheBytes > this.maxRenderCacheBytes) {
-              const oldest = this.renderCache.entries().next().value as [string, Uint8Array] | undefined
+            while (
+              this.renderCache.size > this.maxRenderCacheEntries ||
+              this.renderCacheBytes > this.maxRenderCacheBytes
+            ) {
+              const oldest = this.renderCache.entries().next().value as
+                | [string, Uint8Array]
+                | undefined
               if (!oldest) break
               this.renderCache.delete(oldest[0])
               this.renderCacheBytes -= oldest[1].byteLength
             }
             if (this.renderCacheBytes < 0) this.renderCacheBytes = 0
+          }
+          if (this.queuedRenders.get(request.key) === request) {
+            this.queuedRenders.delete(request.key)
+          }
+          for (const consumer of request.consumers) {
+            consumer.cleanup()
+            consumer.resolve(bytes)
+          }
+          request.consumers.clear()
+        })
+        .catch((err) => {
+          if (this.queuedRenders.get(request.key) === request) {
+            this.queuedRenders.delete(request.key)
+          }
+          for (const consumer of request.consumers) {
+            consumer.cleanup()
+            consumer.reject(err)
+          }
+          request.consumers.clear()
+        })
+        .finally(() => {
+          this.activeRenders -= 1
+          this.pumpRenders()
+        })
+    }
+  }
+
+  public static async renderThumbnail(
+    path: string,
+    maxWidth: number,
+    pageIndex = 0,
+    signal?: AbortSignal,
+    accentColor?: string,
+  ): Promise<Uint8Array> {
+    const clampedWidth = Math.max(32, Math.min(1024, Math.round(maxWidth)))
+    const isMock = !isTauriContext()
+    const resolvedAccent = isMock
+      ? (typeof document !== "undefined"
+          ? getComputedStyle(document.documentElement)
+              .getPropertyValue("--primary")
+              .trim()
+          : "") ||
+        accentColor ||
+        "#34A39C"
+      : ""
+    const key = isMock
+      ? `${path.toLowerCase()}|${pageIndex}|${clampedWidth}|${resolvedAccent}`
+      : `${path.toLowerCase()}|${pageIndex}|${clampedWidth}`
+
+    const cached = this.thumbnailCache.get(key)
+    if (cached) {
+      this.thumbnailCache.delete(key)
+      this.thumbnailCache.set(key, cached)
+      return cached
+    }
+
+    if (isMock) {
+      const w = clampedWidth
+      const h = Math.round(clampedWidth * (842 / 595))
+      const canvas =
+        typeof document !== "undefined" ? document.createElement("canvas") : null
+      if (canvas) {
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext("2d")
+        if (ctx) {
+          ctx.fillStyle = "#ffffff"
+          ctx.fillRect(0, 0, w, h)
+          ctx.fillStyle = resolvedAccent
+          ctx.fillRect(Math.round(w * 0.12), Math.round(h * 0.1), Math.round(w * 0.35), Math.max(2, Math.round(h * 0.02)))
+          ctx.fillStyle = "#0f172a"
+          ctx.fillRect(Math.round(w * 0.12), Math.round(h * 0.17), Math.round(w * 0.68), Math.max(3, Math.round(h * 0.035)))
+          ctx.fillStyle = "#cbd5e1"
+          for (let i = 0; i < 6; i++) {
+            const lineW = i === 5 ? 0.45 : 0.72 - (i % 3) * 0.08
+            ctx.fillRect(
+              Math.round(w * 0.12),
+              Math.round(h * (0.28 + i * 0.075)),
+              Math.round(w * lineW),
+              Math.max(2, Math.round(h * 0.018)),
+            )
+          }
+          const pixels = ctx.getImageData(0, 0, w, h).data
+          const out = new Uint8Array(8 + w * h * 4)
+          const header = new DataView(out.buffer)
+          header.setUint32(0, w, true)
+          header.setUint32(4, h, true)
+          out.set(pixels, 8)
+          return out
+        }
+      }
+      const fallback = new Uint8Array(8 + w * h * 4)
+      const header = new DataView(fallback.buffer)
+      header.setUint32(0, w, true)
+      header.setUint32(4, h, true)
+      fallback.fill(255, 8)
+      return fallback
+    }
+
+    const queued = this.queuedThumbnails.get(key)
+    if (queued) return queued
+
+    let cleanupAbort: (() => void) | undefined
+    const promise = new Promise<Uint8Array>((resolve, reject) => {
+      const task = {
+        key,
+        run: async () => {
+          const response = await this.withTimeout(
+            invoke<ArrayBuffer | number[]>("pdf_render_thumbnail", {
+              path,
+              maxWidth: clampedWidth,
+              pageIndex,
+            }),
+            "Rendering PDF thumbnail",
+          )
+          return response instanceof ArrayBuffer
+            ? new Uint8Array(response)
+            : new Uint8Array(response as number[])
+        },
+        resolve: (bytes: Uint8Array) => {
+          const prevThumb = this.thumbnailCache.get(key)
+          if (prevThumb) {
+            this.thumbnailCacheBytes -= prevThumb.byteLength
+            this.thumbnailCache.delete(key)
+          }
+          if (bytes.byteLength <= this.maxThumbnailCacheBytes) {
+            this.thumbnailCache.set(key, bytes)
+            this.thumbnailCacheBytes += bytes.byteLength
+            while (
+              this.thumbnailCache.size > this.maxThumbnailCacheEntries ||
+              this.thumbnailCacheBytes > this.maxThumbnailCacheBytes
+            ) {
+              const oldest = this.thumbnailCache.entries().next().value as
+                | [string, Uint8Array]
+                | undefined
+              if (!oldest) break
+              this.thumbnailCache.delete(oldest[0])
+              this.thumbnailCacheBytes -= oldest[1].byteLength
+            }
+            if (this.thumbnailCacheBytes < 0) this.thumbnailCacheBytes = 0
           }
           resolve(bytes)
         },
@@ -743,9 +1230,9 @@ export class NativePdfEngine {
       }
 
       const onAbort = () => {
-        const idx = this.pendingRenders.indexOf(task)
+        const idx = this.pendingThumbnails.indexOf(task)
         if (idx !== -1) {
-          this.pendingRenders.splice(idx, 1)
+          this.pendingThumbnails.splice(idx, 1)
           reject(new DOMException("Aborted", "AbortError"))
         }
       }
@@ -759,24 +1246,25 @@ export class NativePdfEngine {
         cleanupAbort = () => signal.removeEventListener("abort", onAbort)
       }
 
-      this.pendingRenders.push(task)
-      this.pendingRenders.sort((a, b) => b.priority - a.priority)
-      this.pumpRenders()
+      this.pendingThumbnails.push(task)
+      this.pumpThumbnails()
     }).finally(() => {
       cleanupAbort?.()
-      if (this.queuedRenders.get(key) === promise) this.queuedRenders.delete(key)
+      if (this.queuedThumbnails.get(key) === promise) {
+        this.queuedThumbnails.delete(key)
+      }
     })
-    this.queuedRenders.set(key, promise)
+    this.queuedThumbnails.set(key, promise)
     return promise
   }
 
-  private static pumpRenders() {
+  private static pumpThumbnails() {
     while (
-      this.activeRenders < this.maxConcurrentRenders &&
-      this.pendingRenders.length > 0
+      this.activeThumbnails < this.maxConcurrentThumbnails &&
+      this.pendingThumbnails.length > 0
     ) {
-      const request = this.pendingRenders.shift()!
-      this.activeRenders += 1
+      const request = this.pendingThumbnails.shift()!
+      this.activeThumbnails += 1
       request
         .run()
         .then((bytes) => {
@@ -784,9 +1272,258 @@ export class NativePdfEngine {
         })
         .catch(request.reject)
         .finally(() => {
-          this.activeRenders -= 1
-          this.pumpRenders()
+          this.activeThumbnails -= 1
+          this.pumpThumbnails()
         })
     }
+  }
+
+  // ── Phase 1: Links & External URIs ───────────────────────────
+
+  public static async getPageLinks(
+    id: string,
+    pageIndex: number,
+  ): Promise<PdfLinkItem[]> {
+    const key = `${id}-${pageIndex}`
+    const cached = this.pageLinksCache.get(key)
+    if (cached) return cached
+    if (!isTauriContext()) {
+      const mockLinks: PdfLinkItem[] =
+        pageIndex === 0
+          ? [
+              {
+                x: 54,
+                y: 710,
+                width: 140,
+                height: 16,
+                kind: "page",
+                target_page: 2,
+                uri: null,
+              },
+            ]
+          : []
+      this.pageLinksCache.set(key, mockLinks)
+      return mockLinks
+    }
+    const generation = this.documentGenerations.get(id) ?? 0
+    const links = await invoke<PdfLinkItem[]>("pdf_get_page_links", {
+      id,
+      pageIndex,
+    })
+    if ((this.documentGenerations.get(id) ?? 0) === generation) {
+      this.pageLinksCache.set(key, links)
+    }
+    return links
+  }
+
+  public static async openExternalUri(uri: string): Promise<void> {
+    const trimmed = uri.trim()
+    if (!/^(https?:\/\/|mailto:)/i.test(trimmed)) {
+      throw new Error("Blocked unsafe URL scheme")
+    }
+    if (!isTauriContext()) {
+      window.open(trimmed, "_blank", "noopener,noreferrer")
+      return
+    }
+    await invoke("pdf_open_external_uri", { uri: trimmed })
+  }
+
+  // ── Phase 2: Visual Page Organizer ───────────────────────────
+
+  public static async organizeApply(
+    specs: PageSourceSpec[],
+    outputPath: string,
+    replaceDocId?: string,
+  ): Promise<DocumentMeta> {
+    if (!isTauriContext()) {
+      return { id: replaceDocId || outputPath, num_pages: specs.length }
+    }
+    const meta = await this.withTimeout(
+      invoke<DocumentMeta>("pdf_organize_apply", {
+        specs,
+        outputPath,
+        replaceDocId: replaceDocId ?? null,
+      }),
+      "Saving organized PDF",
+    )
+    if (replaceDocId) {
+      await this.invalidateDocumentCache(replaceDocId, true)
+      this.docCache.set(replaceDocId, meta)
+      const fileVersion = await getFileVersion(outputPath).catch(() => null)
+      if (fileVersion) {
+        this.fileVersions.set(
+          replaceDocId,
+          `${fileVersion.size}:${fileVersion.modifiedAt ?? "unknown"}`,
+        )
+      }
+    }
+    return meta
+  }
+
+  public static async splitByRanges(
+    id: string,
+    path: string,
+    ranges: string[],
+    outputDir: string,
+    baseName: string,
+  ): Promise<string[]> {
+    if (!isTauriContext()) {
+      return ranges.map((r, i) => `${outputDir}/${baseName}_part_${i + 1}_${r}.pdf`)
+    }
+    return await this.withTimeout(
+      invoke<string[]>("pdf_split_by_ranges", {
+        id,
+        path,
+        ranges,
+        outputDir,
+        baseName,
+      }),
+      "Splitting PDF",
+    )
+  }
+
+  // ── Phase 3: Interactive PDF Forms ───────────────────────────
+
+  public static async getPageFormFields(
+    id: string,
+    pageIndex: number,
+  ): Promise<FormFieldDto[]> {
+    const key = `${id}-${pageIndex}`
+    const cached = this.pageFormFieldsCache.get(key)
+    if (cached) return cached
+    if (!isTauriContext()) {
+      this.pageFormFieldsCache.set(key, [])
+      return []
+    }
+    const generation = this.documentGenerations.get(id) ?? 0
+    const rawFields = await invoke<any[]>("pdf_get_page_form_fields", {
+      id,
+      pageIndex,
+    })
+    const fields: FormFieldDto[] = (Array.isArray(rawFields) ? rawFields : []).map(
+      (f: any) => ({
+        annotation_index: Number(f.annotation_index ?? 0),
+        name: String(f.name ?? ""),
+        field_type: f.field_type ?? "unknown",
+        x: Number(f.x ?? 0),
+        y: Number(f.y ?? 0),
+        width: Number(f.width ?? 0),
+        height: Number(f.height ?? 0),
+        value: typeof f.value === "string" ? f.value : "",
+        checked: Boolean(f.checked),
+        multiline: Boolean(f.multiline),
+        read_only: Boolean(f.read_only),
+        required: Boolean(f.required),
+        group_value: f.group_value ?? null,
+        options: Array.isArray(f.options)
+          ? f.options.map((o: any, idx: number) => ({
+              index: Number(o.index ?? idx),
+              label:
+                typeof o.label === "string" && o.label.length > 0
+                  ? o.label
+                  : `Option ${idx + 1}`,
+              selected: Boolean(o.selected),
+            }))
+          : [],
+      }),
+    )
+    if ((this.documentGenerations.get(id) ?? 0) === generation) {
+      this.pageFormFieldsCache.set(key, fields)
+    }
+    return fields
+  }
+
+  public static async saveFormFields(
+    id: string,
+    sourcePath: string,
+    outputPath: string,
+    updates: FormFieldUpdate[],
+    flatten: boolean,
+    replaceCurrent: boolean,
+  ): Promise<FormSaveResult> {
+    if (!isTauriContext()) {
+      return { id: outputPath, num_pages: 5, skipped_fields: [] }
+    }
+    const res = await this.withTimeout(
+      invoke<FormSaveResult>("pdf_save_form_fields", {
+        id,
+        sourcePath,
+        outputPath,
+        updates,
+        flatten,
+        replaceCurrent,
+      }),
+      "Saving PDF form",
+    )
+    if (replaceCurrent || outputPath.toLowerCase() === sourcePath.toLowerCase()) {
+      await this.invalidateDocumentCache(id, false)
+      this.docCache.set(id, { id: res.id, num_pages: res.num_pages })
+      const fileVersion = await getFileVersion(outputPath).catch(() => null)
+      if (fileVersion) {
+        this.fileVersions.set(
+          id,
+          `${fileVersion.size}:${fileVersion.modifiedAt ?? "unknown"}`,
+        )
+      }
+    }
+    return res
+  }
+
+  // ── Phase 4: Embedded Inspector ──────────────────────────────
+
+  public static async inspectDocument(
+    id: string,
+    forceRefresh = false,
+  ): Promise<DocumentInspectionReport> {
+    if (!forceRefresh) {
+      const cached = this.inspectionCache.get(id)
+      if (cached) return cached
+    }
+    if (!isTauriContext()) {
+      const empty: DocumentInspectionReport = { annotations: [], signatures: [] }
+      this.inspectionCache.set(id, empty)
+      return empty
+    }
+    const generation = this.documentGenerations.get(id) ?? 0
+    const raw = await this.withTimeout(
+      invoke<any>("pdf_inspect_document", { id }),
+      "Inspecting PDF",
+    )
+    const report: DocumentInspectionReport = {
+      annotations: Array.isArray(raw?.annotations)
+        ? raw.annotations.map((a: any) => ({
+            page_number: Number(a.page_number ?? 1),
+            annotation_index: Number(a.annotation_index ?? 0),
+            subtype: String(a.subtype ?? a.annotation_type ?? "Annotation"),
+            contents: String(a.contents ?? ""),
+            author: String(a.author ?? a.creator ?? ""),
+            modified_date: String(a.modified_date ?? a.modification_date ?? ""),
+            creation_date: String(a.creation_date ?? ""),
+            x: Number(a.x ?? 0),
+            y: Number(a.y ?? 0),
+            width: Number(a.width ?? 0),
+            height: Number(a.height ?? 0),
+            color_hex: a.color_hex ?? null,
+            in_reply_to: a.in_reply_to ?? null,
+          }))
+        : [],
+      signatures: Array.isArray(raw?.signatures)
+        ? raw.signatures.map((s: any) => ({
+            page_number: s.page_number ?? null,
+            field_name: String(s.field_name ?? "Signature"),
+            has_appearance: Boolean(s.has_appearance),
+            reason: s.reason ?? null,
+            signing_date: s.signing_date ?? null,
+            mdp_permission: s.mdp_permission ?? null,
+            byte_length: Number(s.byte_length ?? 0),
+            modified_date: String(s.modified_date ?? ""),
+            status_label: String(s.status_label ?? ""),
+          }))
+        : [],
+    }
+    if ((this.documentGenerations.get(id) ?? 0) === generation) {
+      this.inspectionCache.set(id, report)
+    }
+    return report
   }
 }

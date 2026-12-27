@@ -161,7 +161,7 @@ export function distToSegmentSquared(
   return dx * dx + dy * dy
 }
 
-export function subdividePoints(
+function subdividePoints(
   vpPoints: Array<{ x: number; y: number }>,
   maxStep: number = 5,
 ): Array<{ x: number; y: number }> {

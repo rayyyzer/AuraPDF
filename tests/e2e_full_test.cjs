@@ -3,6 +3,15 @@ const { spawn } = require("child_process")
 const fs = require("fs")
 const path = require("path")
 
+async function launchChromium() {
+  for (const channel of [undefined, "msedge", "chrome"]) {
+    try {
+      return await chromium.launch({ headless: true, ...(channel ? { channel } : {}) })
+    } catch {}
+  }
+  throw new Error("No Chromium/Edge/Chrome browser binary available for Playwright")
+}
+
 const SCREENSHOT_DIR = path.join(__dirname, "screenshots")
 if (!fs.existsSync(SCREENSHOT_DIR)) {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true })
@@ -38,9 +47,7 @@ async function runE2eSuite() {
     await new Promise((r) => setTimeout(r, 400))
   }
 
-  const browser = await chromium.launch({
-    headless: true,
-  })
+  const browser = await launchChromium()
 
   const context = await browser.newContext({
     viewport: { width: 1366, height: 850 },
@@ -290,7 +297,7 @@ async function runE2eSuite() {
     try {
       previewProcess.kill()
     } catch {}
-    process.exit(0)
+    process.exit(process.exitCode || 0)
   }
 }
 

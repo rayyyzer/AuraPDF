@@ -115,7 +115,7 @@ export function pdfBoxToViewport(viewport: any, box: PdfBox): ViewportBox {
 /**
  * Converts a viewport bounding box (origin top-left) back into canonical PDF bounding box (origin bottom-left).
  */
-export function viewportBoxToPdf(viewport: any, box: ViewportBox): PdfBox {
+function viewportBoxToPdf(viewport: any, box: ViewportBox): PdfBox {
   const [x1, y1] = viewportToPdf(viewport, box.left, box.top)
   const [x2, y2] = viewportToPdf(
     viewport,

@@ -1,9 +1,10 @@
+pub const APP_USER_MODEL_ID: &str = "com.aurapdf.desktop";
+
 #[cfg(windows)]
 mod imp {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use std::process::Command;
 
     const HKEY_CURRENT_USER: isize = -2147483647i32 as isize; // 0x80000001
     const KEY_READ: u32 = 0x20019;
@@ -11,6 +12,7 @@ mod imp {
     const REG_SZ: u32 = 1;
     const SHCNE_ASSOCCHANGED: i32 = 0x08000000;
     const SHCNF_IDLIST: u32 = 0x0000;
+    const SW_SHOWNORMAL: i32 = 1;
 
     #[link(name = "advapi32")]
     extern "system" {
@@ -56,6 +58,38 @@ mod imp {
             dwItem2: *const core::ffi::c_void,
         );
         fn SetCurrentProcessExplicitAppUserModelID(AppID: *const u16) -> i32;
+        fn ShellExecuteW(
+            hwnd: isize,
+            lpoperation: *const u16,
+            lpfile: *const u16,
+            lpparameters: *const u16,
+            lpdirectory: *const u16,
+            nshowcmd: i32,
+        ) -> isize;
+    }
+
+    pub fn shell_open_uri(uri: &str) -> Result<(), String> {
+        let trimmed = uri.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return Err("Invalid or empty URI".to_string());
+        }
+        let op_w = to_wide("open");
+        let target_w = to_wide(trimmed);
+        let rc = unsafe {
+            ShellExecuteW(
+                0,
+                op_w.as_ptr(),
+                target_w.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if rc > 32 {
+            Ok(())
+        } else {
+            Err(format!("ShellExecuteW failed with code {}", rc))
+        }
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
@@ -241,23 +275,25 @@ mod imp {
         Ok(())
     }
 
-    pub fn ensure_current_exe_registered() -> Result<(), String> {
-        let aumid = to_wide("com.aurapdf.app");
+    pub fn set_process_aumid() {
+        let aumid = to_wide(super::APP_USER_MODEL_ID);
         unsafe {
             let _ = SetCurrentProcessExplicitAppUserModelID(aumid.as_ptr());
+        }
+    }
+
+    pub fn ensure_current_exe_registered() -> Result<(), String> {
+        set_process_aumid();
+        if cfg!(debug_assertions) {
+            return Ok(());
         }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         register_pdf_file_association_for_exe(&exe)
     }
 
     pub fn open_default_apps_settings() -> Result<(), String> {
-        use std::os::windows::process::CommandExt;
-        Command::new("cmd")
-            .args(["/C", "start", "", "ms-settings:defaultapps"])
-            .creation_flags(0x08000000)
-            .spawn()
-            .map_err(|e| format!("Failed to open Windows Default Apps settings: {}", e))?;
-        Ok(())
+        shell_open_uri("ms-settings:defaultapps")
+            .map_err(|e| format!("Failed to open Windows Default Apps settings: {}", e))
     }
 }
 
@@ -267,11 +303,15 @@ mod imp {
     pub fn register_pdf_file_association_for_exe(_exe_path: &Path) -> Result<(), String> {
         Ok(())
     }
+    pub fn set_process_aumid() {}
     pub fn ensure_current_exe_registered() -> Result<(), String> {
         Ok(())
     }
     pub fn open_default_apps_settings() -> Result<(), String> {
         Ok(())
+    }
+    pub fn shell_open_uri(_uri: &str) -> Result<(), String> {
+        Err("Opening external URIs is only supported on Windows".to_string())
     }
 }
 
@@ -287,15 +327,27 @@ pub fn pdf_open_default_apps_settings() -> Result<(), String> {
     open_default_apps_settings()
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
+    #[test]
+    fn app_user_model_id_matches_tauri_identifier() {
+        assert_eq!(APP_USER_MODEL_ID, "com.aurapdf.desktop");
+    }
+
+    #[test]
+    fn shell_open_uri_rejects_empty_and_nul_inputs() {
+        assert!(shell_open_uri("").is_err());
+        assert!(shell_open_uri("   ").is_err());
+        assert!(shell_open_uri("https://example.com\0bad").is_err());
+    }
+
+    #[cfg(windows)]
     #[test]
     #[ignore = "writes to the current user's Windows registry"]
     fn test_windows_registry_file_association_registration() {
-        let exe_path = PathBuf::from(r"C:\Program Files\AuraPDF\AuraPDF.exe");
+        let exe_path = std::path::PathBuf::from(r"C:\Program Files\AuraPDF\AuraPDF.exe");
         register_pdf_file_association_for_exe(&exe_path)
             .expect("should register HKCU PDF association cleanly");
     }

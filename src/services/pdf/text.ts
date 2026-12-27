@@ -64,6 +64,8 @@ export interface TextSelection {
   segments: TextSelectionSegment[]
 
   sources: TextSource[]
+
+  selectionMode?: "native" | "spatial"
 }
 
 export function normalizeTextSelectionRects(

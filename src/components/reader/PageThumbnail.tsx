@@ -1,9 +1,13 @@
 import { useRef, useEffect, useState, memo } from "react"
+import { LockIcon } from "../../icons"
 import { NativePdfEngine } from "../../services/pdf/engine"
 import {
   getBaseGeometry,
   getThumbnailGeometry,
 } from "../../services/pdf/pageGeometry"
+import { useAppStore } from "../../stores/useAppStore"
+import { isTauriContext } from "../../services/tauri"
+import { getCanvasSurfaceFilter, getSurfaceBackdropClass } from "./pageSurface"
 
 export const PageThumbnail = memo(function PageThumbnail({
   docId,
@@ -19,6 +23,8 @@ export const PageThumbnail = memo(function PageThumbnail({
   onCtrlClick,
   hideLabel,
   path,
+  encrypted,
+  hideEncryptedBadge,
 }: {
   docId: string
   index: number
@@ -33,14 +39,23 @@ export const PageThumbnail = memo(function PageThumbnail({
   onCtrlClick?: () => void
   hideLabel?: boolean
   path?: string
+  encrypted?: boolean
+  hideEncryptedBadge?: boolean
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const [ready, setReady] = useState(false)
+  const [lockedByPassword, setLockedByPassword] = useState(false)
   const [actualSize, setActualSize] = useState<{
     width: number
     height: number
   } | null>(null)
+
+  const pageAppearance = useAppStore((state) => state.pageAppearance)
+  const colorTheme = useAppStore((state) => state.colorTheme)
+  const themeMode = useAppStore((state) => state.themeMode)
+  const themeCacheSalt = isTauriContext() ? "" : `${themeMode}:${colorTheme}`
+  const canvasSurfaceFilter = getCanvasSurfaceFilter(pageAppearance)
 
   const originalWidth = actualSize ? actualSize.width : 1000
   const originalHeight = actualSize
@@ -68,37 +83,52 @@ export const PageThumbnail = memo(function PageThumbnail({
 
     const load = async () => {
       try {
-        if (path) {
-          await NativePdfEngine.openDocument(docId, path)
+        let bytes: Uint8Array
+        if (path && !(rotation || 0)) {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2)
+          const targetWidth = Math.max(48, Math.round(maxWidth * dpr))
+          bytes = await NativePdfEngine.renderThumbnail(
+            path,
+            targetWidth,
+            index,
+            abortController.signal,
+          )
+        } else {
+          if (path) {
+            await NativePdfEngine.openDocument(docId, path)
+          }
+
+          const meta = await NativePdfEngine.getPageMeta(docId, index)
+          if (!cancelled) {
+            setActualSize({ width: meta.width, height: meta.height })
+          }
+
+          const actualBaseGeometry = getBaseGeometry(
+            meta.width,
+            meta.height,
+            rotation || 0,
+          )
+          const { scale: actualThumbScale } = getThumbnailGeometry(
+            actualBaseGeometry,
+            maxWidth,
+            maxHeight,
+          )
+
+          const renderScale = actualThumbScale * window.devicePixelRatio
+          bytes = await NativePdfEngine.renderPage(
+            docId,
+            index,
+            renderScale,
+            rotation || 0,
+            active ? 35 : 25,
+            abortController.signal,
+          )
         }
-
-        const meta = await NativePdfEngine.getPageMeta(docId, index)
-        if (!cancelled) {
-          setActualSize({ width: meta.width, height: meta.height })
-        }
-
-        const actualBaseGeometry = getBaseGeometry(
-          meta.width,
-          meta.height,
-          rotation || 0,
-        )
-        const { scale: actualThumbScale } = getThumbnailGeometry(
-          actualBaseGeometry,
-          maxWidth,
-          maxHeight,
-        )
-
-        const renderScale = actualThumbScale * window.devicePixelRatio
-        const bytes = await NativePdfEngine.renderPage(
-          docId,
-          index,
-          renderScale,
-          rotation || 0,
-          active ? 35 : 5,
-          abortController.signal,
-        )
 
         if (cancelled || !canvasRef.current || abortController.signal.aborted) {
+          return
+        }
+        if (bytes.byteLength < 8) {
           return
         }
         const view = new DataView(bytes.buffer, bytes.byteOffset, 8)
@@ -111,6 +141,10 @@ export const PageThumbnail = memo(function PageThumbnail({
 
         if (!w || !h || !valid) {
           return
+        }
+
+        if (path && !(rotation || 0) && !cancelled) {
+          setActualSize({ width: w, height: h })
         }
 
         const canvas = canvasRef.current
@@ -138,6 +172,15 @@ export const PageThumbnail = memo(function PageThumbnail({
         ) {
           return
         }
+        const errMsg = String(err?.message || err || "").toUpperCase()
+        if (
+          errMsg.includes("PASSWORD_PROTECTED") ||
+          errMsg.includes("INCORRECT_PASSWORD")
+        ) {
+          NativePdfEngine.markDocumentEncrypted(docId)
+          if (!cancelled) setLockedByPassword(true)
+          return
+        }
         console.error(
           `[PageThumbnail] Render failed for ${docId} page ${index}:`,
           err,
@@ -160,7 +203,7 @@ export const PageThumbnail = memo(function PageThumbnail({
       abortController.abort()
       observer?.disconnect()
     }
-  }, [docId, index, active, rotation, maxWidth, maxHeight, path])
+  }, [docId, index, active, rotation, maxWidth, maxHeight, path, themeCacheSalt])
 
   const handleClick = (e: React.MouseEvent) => {
     if (e.shiftKey && onShiftClick) {
@@ -174,60 +217,155 @@ export const PageThumbnail = memo(function PageThumbnail({
     }
   }
 
+  const isEncrypted = Boolean(
+    encrypted ||
+      lockedByPassword ||
+      NativePdfEngine.isDocumentEncrypted(docId),
+  )
+  const showEncryptedCover = !ready && isEncrypted
+
   return (
     <div
       className={`flex-col items-center justify-center outline-none cursor-pointer group ${
-        hideLabel ? "inline-flex" : "w-full flex py-2.5 px-4"
+        hideLabel ? "inline-flex" : "w-full flex py-2.5 px-2"
       }`}
       onClick={handleClick}
       title={`Page ${index + 1}`}
     >
       <div
         ref={hostRef}
-        className={`relative mx-auto rounded-md overflow-hidden transition-all duration-200 ease-out flex items-center justify-center bg-white shadow-sm ring-1 ring-inset ${
+        data-page-appearance={pageAppearance}
+        className={`relative mx-auto rounded-[5px] overflow-hidden transition-[transform,box-shadow,border-color] duration-200 ease-[var(--ease-out)] flex items-center justify-center shadow-sm ${
+          showEncryptedCover
+            ? "bg-[#0b1220] [.light_&]:bg-slate-100 border border-primary/25"
+            : `${getSurfaceBackdropClass(pageAppearance)} border border-black/10 dark:border-white/10`
+        } ${
           active
-            ? "ring-primary ring-[2px] shadow-lg ring-offset-[2px] ring-offset-card scale-[1.02]"
-            : "ring-border/60 group-hover:ring-primary/40 group-hover:shadow-md group-hover:-translate-y-[1.5px] group-active:scale-[0.98]"
+            ? "ring-2 ring-primary ring-offset-2 ring-offset-card shadow-md"
+            : showEncryptedCover
+              ? "group-hover:ring-1 group-hover:ring-primary/50 group-hover:shadow-md group-hover:-translate-y-0.5"
+              : "group-hover:ring-1 group-hover:ring-primary/35 group-hover:shadow-md group-hover:-translate-y-0.5"
         } ${
           selected && !active
-            ? "ring-muted-foreground/60 ring-[1.5px] ring-offset-[1px] ring-offset-card"
+            ? "ring-1 ring-muted-foreground/60 ring-offset-1 ring-offset-card"
             : ""
         }`}
         style={{ width, height }}
       >
         <canvas
           ref={canvasRef}
-          className={`w-full h-full object-contain transition-opacity duration-300 ease-out ${
+          style={{ filter: canvasSurfaceFilter }}
+          className={`w-full h-full object-contain transition-[opacity,filter] duration-300 ease-out ${
             ready ? "opacity-100" : "opacity-0"
           }`}
         />
-        {!ready && (
-          <div className="absolute inset-0 flex flex-col justify-between p-1.5 pointer-events-none bg-gradient-to-b from-stone-50 to-stone-100 dark:from-slate-900/90 dark:to-slate-950/90 border border-black/5 select-none">
-            <div className="flex items-center justify-between">
-              <div className="w-4 h-1 rounded-full bg-primary/40" />
-              <span className="text-[8px] font-mono font-medium text-muted-foreground/60 tabular-nums">
-                {index + 1}
-              </span>
+        {ready && isEncrypted && !hideEncryptedBadge && width >= 48 && (
+          <span
+            data-encrypted-badge="true"
+            className="pointer-events-none absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-md border border-primary/35 bg-card/95 text-primary shadow-xs [.light_&]:bg-white/95 [.light_&]:border-primary/40"
+          >
+            <LockIcon size={10} />
+          </span>
+        )}
+        {showEncryptedCover ? (
+          width < 48 ? (
+            <div
+              data-encrypted-thumbnail="true"
+              className="absolute inset-0 flex items-center justify-center bg-primary/10 pointer-events-none select-none"
+            >
+              <LockIcon size={11} className="text-primary" />
             </div>
-            <div className="space-y-1 my-auto px-0.5">
-              <div className="w-4/5 h-0.5 rounded-xs bg-muted-foreground/20" />
-              <div className="w-full h-0.5 rounded-xs bg-muted-foreground/15" />
-              <div className="w-3/4 h-0.5 rounded-xs bg-muted-foreground/15" />
-              <div className="w-1/2 h-0.5 rounded-xs bg-muted-foreground/10" />
+          ) : (
+            <div
+              data-encrypted-thumbnail="true"
+              className="absolute inset-0 flex flex-col justify-between p-2 pointer-events-none select-none bg-gradient-to-b from-card via-secondary/90 to-background [.light_&]:from-slate-100 [.light_&]:via-slate-50 [.light_&]:to-slate-200/85"
+            >
+              <div className="pointer-events-none absolute inset-[3px] rounded-[4px] border border-primary/20" />
+              <div className="relative flex items-center justify-between">
+                <div className="w-3.5 h-1 rounded-full bg-primary/50" />
+                <span className="text-[11px] font-mono font-semibold leading-none text-primary/85">
+                  ENC
+                </span>
+              </div>
+              <div className="relative mx-auto my-auto flex flex-col items-center gap-1.5">
+                <div className="w-8 h-8 rounded-lg bg-primary/12 border border-primary/30 text-primary shadow-xs flex items-center justify-center">
+                  <LockIcon size={14} />
+                </div>
+                <span className="text-[11px] font-semibold tracking-tight leading-none text-foreground [.light_&]:text-slate-800">
+                  Locked
+                </span>
+              </div>
+              <div className="relative space-y-1">
+                <div className="w-3/5 h-0.5 rounded-full bg-primary/20" />
+                <div className="w-2/5 h-0.5 rounded-full bg-primary/15" />
+              </div>
             </div>
-            <div className="w-1/3 h-0.5 rounded-full bg-muted-foreground/20" />
-          </div>
+          )
+        ) : (
+          !ready && (
+            <div
+              className={`absolute inset-0 flex flex-col justify-between p-1.5 pointer-events-none bg-gradient-to-b select-none ${
+                pageAppearance === "dark"
+                  ? "from-[#141518] to-[#101114]"
+                  : pageAppearance === "sepia"
+                    ? "from-[#F2E9D8] to-[#EAE0CD]"
+                    : "from-white to-stone-50"
+              }`}
+            >
+              <div className="flex items-center justify-between">
+                <div className="w-4 h-1 rounded-full bg-primary/40" />
+                <span
+                  className={`text-[11px] leading-none font-mono font-medium tabular-nums ${
+                    pageAppearance === "dark"
+                      ? "text-white/45"
+                      : "text-slate-500/70"
+                  }`}
+                >
+                  {index + 1}
+                </span>
+              </div>
+              <div className="space-y-1 my-auto px-0.5">
+                <div
+                  className={`w-4/5 h-0.5 rounded-xs ${
+                    pageAppearance === "dark" ? "bg-white/20" : "bg-slate-400/30"
+                  }`}
+                />
+                <div
+                  className={`w-full h-0.5 rounded-xs ${
+                    pageAppearance === "dark" ? "bg-white/15" : "bg-slate-400/20"
+                  }`}
+                />
+                <div
+                  className={`w-3/4 h-0.5 rounded-xs ${
+                    pageAppearance === "dark" ? "bg-white/15" : "bg-slate-400/20"
+                  }`}
+                />
+                <div
+                  className={`w-1/2 h-0.5 rounded-xs ${
+                    pageAppearance === "dark" ? "bg-white/10" : "bg-slate-400/15"
+                  }`}
+                />
+              </div>
+              <div
+                className={`w-1/3 h-0.5 rounded-full ${
+                  pageAppearance === "dark" ? "bg-white/15" : "bg-slate-400/25"
+                }`}
+              />
+            </div>
+          )
         )}
       </div>
       {!hideLabel && (
-        <div
-          className={`mt-2 text-[11px] leading-none font-mono tabular-nums text-center transition-all duration-200 ${
-            active
-              ? "text-primary font-bold scale-105"
-              : "text-muted-foreground group-hover:text-foreground"
-          }`}
-        >
-          {index + 1}
+        <div className="mt-2 flex justify-center">
+          <span
+            className={`px-2 py-0.5 rounded-full text-[11px] leading-none font-mono tabular-nums transition-colors duration-200 ${
+              active
+                ? "bg-primary text-primary-foreground font-medium shadow-xs"
+                : "text-muted-foreground group-hover:text-foreground"
+            }`}
+          >
+            {index + 1}
+          </span>
         </div>
       )}
     </div>

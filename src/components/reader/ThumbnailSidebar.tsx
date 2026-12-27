@@ -13,19 +13,44 @@ interface ThumbnailSidebarProps {
   numPages: number
   activePage: number
   rotation: number
+  sidebarWidth?: number
   onNavigate: (page: number) => void
 }
 
-const THUMB_MAX_WIDTH = 140
+const MIN_THUMB_WIDTH = 116
+const THUMB_HORIZONTAL_GUTTER = 18
 
 export const ThumbnailSidebar = memo(function ThumbnailSidebar({
   docId,
   numPages,
   activePage,
   rotation,
+  sidebarWidth = 184,
   onNavigate,
 }: ThumbnailSidebarProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const [measuredWidth, setMeasuredWidth] = useState<number>(sidebarWidth)
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const updateWidth = () => {
+      const next = el.clientWidth
+      if (next > 0) {
+        setMeasuredWidth((prev) => (Math.abs(prev - next) >= 1 ? next : prev))
+      }
+    }
+    updateWidth()
+    const observer = new ResizeObserver(updateWidth)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
+  const effectiveContainerWidth = measuredWidth > 0 ? measuredWidth : sidebarWidth
+  const thumbMaxWidth = Math.max(
+    MIN_THUMB_WIDTH,
+    Math.floor(effectiveContainerWidth - THUMB_HORIZONTAL_GUTTER),
+  )
 
   // Selection state
   const [selectedPages, setSelectedPages] = useState<Set<number>>(
@@ -66,16 +91,16 @@ export const ThumbnailSidebar = memo(function ThumbnailSidebar({
     estimateSize: (index) => {
       const ar = aspectCache.current.get(index) ?? baseAspectRatio
       const base = getBaseGeometry(1000, 1000 / ar, rotation)
-      const { height } = getThumbnailGeometry(base, THUMB_MAX_WIDTH)
-      return height + 46 // thumbnail height + vertical padding + page number label
+      const { height } = getThumbnailGeometry(base, thumbMaxWidth)
+      return height + 50 // thumbnail height + vertical padding + pill page badge
     },
     overscan: 5,
   })
 
-  // Re-measure virtual rows whenever base aspect ratio or rotation changes
+  // Re-measure virtual rows whenever base aspect ratio, rotation, or sidebar width changes
   useEffect(() => {
     rowVirtualizer.measure()
-  }, [baseAspectRatio, rotation, numPages, rowVirtualizer])
+  }, [baseAspectRatio, rotation, numPages, thumbMaxWidth, rowVirtualizer])
 
   // Auto-scroll to active page smoothly
   useEffect(() => {
@@ -150,7 +175,8 @@ export const ThumbnailSidebar = memo(function ThumbnailSidebar({
         ref={scrollRef}
         tabIndex={0}
         onKeyDown={handleKeyDown}
-        className="flex-1 w-full overflow-y-auto overflow-x-hidden custom-scrollbar py-2 outline-none"
+        style={{ scrollbarGutter: "stable" }}
+        className="flex-1 w-full overflow-y-auto overscroll-contain overflow-x-hidden py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
         <div
           style={{
@@ -184,7 +210,7 @@ export const ThumbnailSidebar = memo(function ThumbnailSidebar({
                   selected={selectedPages.has(pageNum)}
                   rotation={rotation}
                   aspectRatio={ar}
-                  maxWidth={THUMB_MAX_WIDTH}
+                  maxWidth={thumbMaxWidth}
                   onClick={() => {
                     setSelectedPages(new Set([pageNum]))
                     setLastSelected(pageNum)

@@ -2,77 +2,84 @@ import {
   useState,
   useRef,
   useEffect,
-  useLayoutEffect,
   useCallback,
   useMemo,
+  lazy,
+  Suspense,
 } from "react"
+import { createPortal } from "react-dom"
 
-import type { Doc, TabState, ViewMode } from "../../types"
+import type {
+  Doc,
+  FormFieldDto,
+  FormFieldUpdate,
+  TabState,
+  ViewMode,
+} from "../../types"
 
 import {
-  ArrowLeftIcon,
-  SearchIcon,
-  ZoomInIcon,
-  ZoomOutIcon,
-  MoreHorizontalIcon,
-  MaximizeIcon,
-  MinimizeIcon,
-  LayersIcon,
-  HighlighterIcon,
-  PenIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  XIcon,
-  RefreshIcon,
-  GridIcon,
-  ListIcon,
-  BookmarkIcon,
-  FileTextIcon,
-  MousePointerIcon,
-  StickyNoteIcon,
-  PlusIcon,
+  CheckIcon,
   CopyIcon,
-  EraserIcon,
+  FormFieldIcon,
+  HighlighterIcon,
+  RotateCwIcon,
+  SearchIcon,
+  StickyNoteIcon,
+  XIcon,
 } from "../../icons"
 
-import { ContinuousView } from "./ContinuousView"
-import { computeClampedPinchTransform } from "./zoomGeometry"
+import { ContinuousView, type ContinuousViewRef } from "./ContinuousView"
 import { ThumbnailSidebar } from "./ThumbnailSidebar"
 import { PageThumbnail } from "./PageThumbnail"
-import { useAppStore } from "../../stores/useAppStore"
+import { type FormFieldDraftValue, getFormFieldDraftKey } from "./FormFieldLayer"
+import PasswordPromptOverlay from "./PasswordPromptOverlay"
+import ReaderToolbar, {
+  ReaderBottomBar,
+  type SplitViewHeaderConfig,
+} from "./ReaderToolbar"
+import { useReaderSearch } from "../../hooks/reader/useReaderSearch"
+import { useReaderZoom } from "../../hooks/reader/useReaderZoom"
+import { useReaderAnnotations } from "../../hooks/reader/useReaderAnnotations"
+import { useReaderShortcuts } from "../../hooks/reader/useReaderShortcuts"
+import { db } from "../../services/db"
+import {
+  clampReaderSidebarWidth,
+  DEFAULT_READER_SIDEBAR_WIDTH,
+  MAX_READER_SIDEBAR_WIDTH,
+  MIN_READER_SIDEBAR_WIDTH,
+  useAppStore,
+} from "../../stores/useAppStore"
 import {
   useAnnotationStore,
   HIGHLIGHT_PALETTE,
-  PEN_PALETTE,
 } from "../../stores/useAnnotationStore"
-import { useShallow } from "zustand/react/shallow"
 import { invoke } from "@tauri-apps/api/core"
 import { save } from "@tauri-apps/plugin-dialog"
 import { isTauriContext, openLocalPdf } from "../../services/tauri"
 import { toExportAnnotations } from "../../services/pdf/exportAnnotations"
-import { printPages } from "../../services/print"
+import {
+  printPages,
+  renderPrintablePageCanvas,
+  type PrintOrientation,
+} from "../../services/print"
 import { openPdfFilesDirect } from "../../services/pdf/import"
 import { NativePdfEngine } from "../../services/pdf/engine"
 import { useWindowFullscreen } from "../../hooks/useWindowFullscreen"
 import { useAutoHideChrome } from "../../hooks/useAutoHideChrome"
 import {
-  normalizeTextSelectionRects,
-  type TextSelection,
-} from "../../services/pdf/text"
-import { formatFileSize, formatLastOpened } from "../../utils/documentMetadata"
-import AuraLogo from "../AuraLogo"
-import PrintPreview from "./PrintPreview"
-import { PageCard } from "./PageCard"
+  ENCRYPTED_PDF_EXCERPT,
+  formatFileSize,
+  formatLastOpened,
+} from "../../utils/documentMetadata"
+import { PageCard, computeRenderScale } from "./PageCard"
 
-const ZOOM_PRESETS = [25, 50, 75, 100, 125, 150, 175, 200, 300, 400, 500]
+const PageOrganizerModal = lazy(() => import("./PageOrganizerModal"))
+const InspectorDrawer = lazy(() => import("./InspectorDrawer"))
+const PrintPreview = lazy(() => import("./PrintPreview"))
 
-/** Widened palette type: the two palettes are separate readonly tuples, and a ternary of
- *  them narrows to `never` inside `.map` without this. */
-function paletteFor(
-  tool: string,
-): readonly { value: string; label?: string }[] {
-  return tool === "highlight" ? HIGHLIGHT_PALETTE : PEN_PALETTE
-}
+const EMPTY_FORM_DRAFTS: Record<string, FormFieldDraftValue> = {}
+
+export type { SplitViewHeaderConfig }
 
 const MOD_LABEL = "Ctrl"
 const SHIFT_LABEL = "Shift"
@@ -84,21 +91,24 @@ interface Props {
   onResumeToastDismiss: () => void
   onTabChange: (idx: number) => void
   onTabClose: (idx: number) => void
+  onTabReorder?: (fromIdx: number, toIdx: number) => void
   onTabUpdate: (idx: number, update: Partial<TabState>) => void
   onBack: () => void
   onOpenDoc: (doc: Doc) => void
   onOpenFileDialog?: () => Promise<void>
   onNotice?: (message: string, isError?: boolean) => void
+  isSplitActive?: boolean
+  isSplitPane?: boolean
+  keyboardActive?: boolean
+  hideTabStrip?: boolean
+  onToggleSplitView?: () => void
+  splitToolbarHost?: HTMLElement | null
+  splitViewConfig?: SplitViewHeaderConfig
+  externalProReaderMode?: boolean
+  onSetExternalProReaderMode?: (value: boolean) => void
+  externalPageSync?: { page: number; seq: number } | null
+  onPageSynced?: (page: number) => void
 }
-
-type AnnotateTool =
-  | "select"
-  | "highlight"
-  | "pen"
-  | "shape"
-  | "text"
-  | "note"
-  | "eraser"
 
 export default function PdfReader({
   tabs,
@@ -107,11 +117,23 @@ export default function PdfReader({
   onResumeToastDismiss,
   onTabChange,
   onTabClose,
+  onTabReorder,
   onTabUpdate,
   onBack,
   onOpenDoc,
   onOpenFileDialog,
   onNotice,
+  isSplitActive = false,
+  isSplitPane = false,
+  keyboardActive = true,
+  hideTabStrip = false,
+  onToggleSplitView,
+  splitToolbarHost = null,
+  splitViewConfig,
+  externalProReaderMode,
+  onSetExternalProReaderMode,
+  externalPageSync = null,
+  onPageSynced,
 }: Props) {
   const tab = tabs[activeTabIdx] ?? tabs[0]
   const {
@@ -124,10 +146,24 @@ export default function PdfReader({
   const doc = tab?.doc
 
   const [pageInput, setPageInput] = useState(String(tab?.page ?? 1))
-  const { isFullscreen, setFullscreen, toggleFullscreen } =
+  const { isFullscreen, toggleFullscreen } =
     useWindowFullscreen()
-  const [isProReaderMode, setIsProReaderMode] = useState(false)
-  const top = useAutoHideChrome("top", true, {
+  const [internalProReaderMode, setInternalProReaderMode] = useState(false)
+  const isProReaderMode = externalProReaderMode ?? internalProReaderMode
+  const setProReaderMode = useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const current = externalProReaderMode ?? internalProReaderMode
+      const resolved = typeof next === "function" ? next(current) : next
+      if (onSetExternalProReaderMode) {
+        onSetExternalProReaderMode(resolved)
+      } else {
+        setInternalProReaderMode(resolved)
+      }
+    },
+    [externalProReaderMode, internalProReaderMode, onSetExternalProReaderMode],
+  )
+  const readerRootRef = useRef<HTMLDivElement>(null)
+  const top = useAutoHideChrome("top", isProReaderMode, {
     inactiveHoldMs: 4000,
     leaveDelayMs: 800,
     zonePx: 75,
@@ -136,36 +172,57 @@ export default function PdfReader({
     inactiveHoldMs: 4000,
     leaveDelayMs: 800,
     zonePx: 80,
+    containerRef: readerRootRef,
+    initialVisible: !isSplitPane || (splitViewConfig?.isFocusedPane ?? true),
   })
 
-  // Reveal top toolbar and bottom navigation panel together on tab/document switch
+  // Reveal top toolbar and active pane's bottom navigation panel on tab/document/focus switch
   useEffect(() => {
+    if (isProReaderMode) return
     top.reveal()
-    bottom.reveal()
-  }, [activeTabIdx, doc?.id, top.reveal, bottom.reveal])
+    if (!isSplitPane || splitViewConfig?.isFocusedPane !== false) {
+      bottom.reveal()
+    }
+  }, [
+    activeTabIdx,
+    doc?.id,
+    isSplitPane,
+    splitViewConfig?.isFocusedPane,
+    isProReaderMode,
+    top.reveal,
+    bottom.reveal,
+  ])
+
+  useEffect(() => {
+    if (isProReaderMode) {
+      top.hide()
+      bottom.hide()
+    } else {
+      top.reveal()
+      if (!isSplitPane || splitViewConfig?.isFocusedPane !== false) {
+        bottom.reveal()
+      }
+    }
+  }, [
+    isProReaderMode,
+    isSplitPane,
+    splitViewConfig?.isFocusedPane,
+    top.hide,
+    bottom.hide,
+    top.reveal,
+    bottom.reveal,
+  ])
 
   const [closingTabId, setClosingTabId] = useState<string | null>(null)
   const [showThumbs, setShowThumbs] = useState(false)
-  const [thumbsTab, setThumbsTab] = useState<"pages" | "bookmarks" | "outline">(
-    "pages",
-  )
-  const [outlineItems, setOutlineItems] = useState<{
-    title: string
-    page: number
-    level: number
-  }[]>([])
-  const [showSearch, setShowSearch] = useState(false)
+  const [thumbsTab, setThumbsTab] = useState<"pages" | "bookmarks">("pages")
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false)
+  const sidebarResizeCleanupRef = useRef<(() => void) | null>(null)
   const [showMore, setShowMore] = useState(false)
   const [showViewMenu, setShowViewMenu] = useState(false)
   const [showZoomMenu, setShowZoomMenu] = useState(false)
   const [showDocInfo, setShowDocInfo] = useState(false)
   const [showPrintPreview, setShowPrintPreview] = useState(false)
-
-  const [activeTool, setActiveTool] = useState<AnnotateTool>("select")
-  const [fitMode, setFitMode] =
-    useState<"page" | "width" | "manual" | "actual">("manual")
-  const [textSelection, setTextSelection] = useState<TextSelection | null>(null)
-
   const [showAnnotateMenu, setShowAnnotateMenu] = useState(false)
 
   const toggleAnnotateMenu = useCallback(() => {
@@ -218,115 +275,188 @@ export default function PdfReader({
   const [paletteQuery, setPaletteQuery] = useState("")
   const [paletteIdx, setPaletteIdx] = useState(0)
 
-  const [searchQuery, setSearchQuery] = useState("")
-  const [searchResults, setSearchResults] = useState<{
-    current: number
-    total: number
-  }>({ current: 0, total: 0 })
-
   const [actualNumPages, setActualNumPages] = useState(doc?.pages ?? 1)
   const [docLoadError, setDocLoadError] = useState<string | null>(null)
   const [isDocReady, setIsDocReady] = useState(false)
   const initGenerationRef = useRef(0)
 
-  const searchRef = useRef<HTMLInputElement>(null)
+  const [passwordRequired, setPasswordRequired] = useState(false)
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const [passwordInput, setPasswordInput] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
+  const [isUnlocking, setIsUnlocking] = useState(false)
+  const [reloadSeq, setReloadSeq] = useState(0)
+  const pendingPasswordRef = useRef<string | undefined>(undefined)
+
+  const navHistoryRef = useRef<
+    Record<string, { back: number[]; forward: number[] }>
+  >({})
+
+  const [showOrganizer, setShowOrganizer] = useState(false)
+  const [showSignatureModal, setShowSignatureModal] = useState(false)
+
+  const [formDraftsByDoc, setFormDraftsByDoc] = useState<
+    Record<string, Record<string, FormFieldDraftValue>>
+  >({})
+  const [formUpdatesByDoc, setFormUpdatesByDoc] = useState<
+    Record<string, Record<string, FormFieldUpdate>>
+  >({})
+  const [detectedFormCountByPage, setDetectedFormCountByPage] = useState<
+    Record<number, number>
+  >({})
+  const [showSaveFormModal, setShowSaveFormModal] = useState(false)
+  const [isSavingForm, setIsSavingForm] = useState(false)
+  const [confirmOverwriteForm, setConfirmOverwriteForm] = useState(false)
+
   const paletteRef = useRef<HTMLInputElement>(null)
   const pageInputRef = useRef<HTMLInputElement>(null)
-  const continuousViewRef = useRef<any>(null)
+  const continuousViewRef = useRef<ContinuousViewRef>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasContainerRef = useRef<HTMLDivElement>(null)
   const previewWrapperRef = useRef<HTMLDivElement>(null)
-  const zoomRef = useRef(zoom)
-  zoomRef.current = zoom
-  const activeZoomAnimRef = useRef<Animation | null>(null)
-  const pinchHudRef = useRef<HTMLDivElement>(null)
-  const pinchHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingZoomAnchorRef = useRef<{
-    scrollEl: HTMLElement
-    previewEl: HTMLElement
-    pageIndex: number | null
-    u: number
-    v: number
-    focalClientX: number
-    focalClientY: number
-    beforeAnchorScreenX: number
-    beforeAnchorScreenY: number
-    prevZoom: number
-    animateFlip: boolean
-    clearPinchTransform: boolean
-    settleRect?: { left: number; top: number; width: number; height: number }
-  } | null>(null)
-  const targetZoomRef = useRef(zoom)
-  const pinchStateRef = useRef<{
-    active: boolean
-    baseZoom: number
-    touchAnchorZoom: number
-    currentScale: number
-    curClientX: number
-    curClientY: number
-    lastClientX: number
-    lastClientY: number
-    lastTx: number
-    lastTy: number
-    lastRatio: number
-    availLeft: number
-    availTop: number
-    availWidth: number
-    availHeight: number
-    centerVertical: boolean
-    basePreviewRect: DOMRect
-    scrollEl: HTMLElement
-    previewEl: HTMLElement
-    wheelTimer: ReturnType<typeof setTimeout> | null
-    rafId: number | null
-    startDist: number
-  } | null>(null)
-
-  const searchTimeoutRef = useRef<any>(null)
-  const [searchMatches, setSearchMatches] = useState<any[]>([])
-  const [currentMatchIdx, setCurrentMatchIdx] = useState(0)
-
-  const activeMatch = useMemo(() => {
-    if (searchResults.total === 0 || searchMatches.length === 0) return null
-    let count = 0
-    for (const r of searchMatches) {
-      if (
-        currentMatchIdx >= count &&
-        currentMatchIdx < count + r.bounds.length
-      ) {
-        return {
-          page: r.page,
-          boundIndex: currentMatchIdx - count,
-        }
-      }
-      count += r.bounds.length
-    }
-    return null
-  }, [currentMatchIdx, searchMatches, searchResults.total])
 
   const targetPageRef = useRef<number | null>(null)
   const navDebounceRef = useRef<any>(null)
+  const suppressSyncEmitUntilRef = useRef<number>(0)
+  const lastExternalSyncedPageRef = useRef<number | null>(null)
   const handleScrollRef = useRef<(page: number, offset?: number) => void>(null)
 
   const saveDocument = useAppStore((state) => state.saveDocument)
   const addDocumentToLibrary = useAppStore(
     (state) => state.addDocumentToLibrary,
   )
+  const pageAppearance = useAppStore((state) => state.pageAppearance)
+  const setPageAppearance = useAppStore((state) => state.setPageAppearance)
+  const readerSidebarWidth = useAppStore((state) => state.readerSidebarWidth)
+  const setReaderSidebarWidth = useAppStore(
+    (state) => state.setReaderSidebarWidth,
+  )
+
+  useEffect(() => {
+    return () => {
+      sidebarResizeCleanupRef.current?.()
+    }
+  }, [])
+
+  const startSidebarResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      const startX = e.clientX
+      const startWidth = readerSidebarWidth
+      const pointerId = e.pointerId
+
+      setIsResizingSidebar(true)
+      document.body.style.userSelect = "none"
+      document.body.style.cursor = "col-resize"
+
+      const onMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return
+        setReaderSidebarWidth(
+          clampReaderSidebarWidth(startWidth + (ev.clientX - startX)),
+        )
+      }
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onMove)
+        window.removeEventListener("pointerup", onUp)
+        window.removeEventListener("pointercancel", onUp)
+        sidebarResizeCleanupRef.current = null
+        setIsResizingSidebar(false)
+        document.body.style.userSelect = ""
+        document.body.style.cursor = ""
+      }
+
+      const onUp = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return
+        cleanup()
+      }
+
+      sidebarResizeCleanupRef.current?.()
+      sidebarResizeCleanupRef.current = cleanup
+      window.addEventListener("pointermove", onMove)
+      window.addEventListener("pointerup", onUp)
+      window.addEventListener("pointercancel", onUp)
+    },
+    [readerSidebarWidth, setReaderSidebarWidth],
+  )
+
   const {
-    addAnnotation,
-    undo: undoAnnotations,
-    redo: redoAnnotations,
+    activeTool,
+    setActiveTool,
+    textSelection,
+    selectionAnchor,
+    isReReadingOcr,
+    handleTextSelection,
+    clearSelection,
+    createSelectionAnnotation,
+    handleReReadSelectionOcr,
+    loadAnnotations,
+    undoAnnotations,
+    redoAnnotations,
     toolSettings,
     setToolSettings,
-  } = useAnnotationStore(
-    useShallow((state) => ({
-      addAnnotation: state.addAnnotation,
-      undo: state.undo,
-      redo: state.redo,
-      toolSettings: state.toolSettings,
-      setToolSettings: state.setToolSettings,
-    })),
+  } = useReaderAnnotations({
+    docId: doc?.id,
+    zoom,
+    rotation,
+    viewMode,
+    showThumbs,
+    page,
+    containerRef,
+    onNotice,
+  })
+
+  const {
+    showSearch,
+    setShowSearch,
+    searchQuery,
+    setSearchQuery,
+    searchResults,
+    searchMatches,
+    activeMatch,
+    searchRef,
+    nextMatch,
+    prevMatch,
+    openSearch,
+    closeSearch,
+  } = useReaderSearch({
+    docId: doc?.id,
+    onScrollToPage: (p, offset) => handleScrollRef.current?.(p, offset),
+  })
+
+  const updateActiveTab = useCallback(
+    (update: Partial<TabState>) => onTabUpdate(activeTabIdx, update),
+    [onTabUpdate, activeTabIdx],
   )
+
+  const handleFitError = useCallback((msg: string) => {
+    setDocLoadError(msg)
+  }, [])
+
+  const {
+    fitMode,
+    pinchHudRef,
+    zoomIn,
+    zoomOut,
+    setZoom,
+    handleFit,
+  } = useReaderZoom({
+    docId: doc?.id,
+    zoom,
+    page,
+    rotation,
+    viewMode,
+    isDocReady,
+    initGenerationRef,
+    containerRef,
+    canvasContainerRef,
+    previewWrapperRef,
+    continuousViewRef,
+    onTabUpdate: updateActiveTab,
+    onError: handleFitError,
+  })
 
   const set = useCallback(
     (update: Partial<TabState>) => {
@@ -335,18 +465,38 @@ export default function PdfReader({
     [onTabUpdate, activeTabIdx],
   )
 
-  const handleSetPage = useCallback((p: number) => set({ page: p }), [set])
+  const handleSetPage = useCallback(
+    (p: number) => {
+      set({ page: p })
+      const suppressedByTime =
+        performance.now() < suppressSyncEmitUntilRef.current
+      if (suppressedByTime || p === lastExternalSyncedPageRef.current) {
+        return
+      }
+      lastExternalSyncedPageRef.current = null
+      onPageSynced?.(p)
+    },
+    [set, onPageSynced],
+  )
 
   const handleNavigation = useCallback(
-    (targetPage: number) => {
+    (targetPage: number, options?: { fromExternalSync?: boolean }) => {
       const c = Math.max(1, Math.min(actualNumPages, targetPage))
       targetPageRef.current = c
       setPageInput(String(c))
+      if (options?.fromExternalSync) {
+        lastExternalSyncedPageRef.current = c
+        suppressSyncEmitUntilRef.current = performance.now() + 650
+      } else {
+        lastExternalSyncedPageRef.current = null
+      }
 
+      set({ page: c })
       if (viewMode.includes("continuous")) {
         continuousViewRef.current?.scrollToPage(c)
-      } else {
-        set({ page: c })
+      }
+      if (!options?.fromExternalSync) {
+        onPageSynced?.(c)
       }
 
       clearTimeout(navDebounceRef.current)
@@ -354,351 +504,255 @@ export default function PdfReader({
         targetPageRef.current = null
       }, 500)
     },
-    [actualNumPages, viewMode, set],
+    [actualNumPages, viewMode, set, onPageSynced],
   )
 
-  const [selectionAnchor, setSelectionAnchor] = useState<{
-    x: number
-    y: number
-    placement: "above" | "below"
-    arrowOffset: number
-  } | null>(null)
+  useEffect(() => {
+    setDetectedFormCountByPage({})
+    setConfirmOverwriteForm(false)
+  }, [doc?.id])
 
-  const clearSelection = useCallback(() => {
-    setTextSelection(null)
-    setSelectionAnchor(null)
-    window.getSelection()?.removeAllRanges()
+  const navigateWithHistory = useCallback(
+    (targetPage: number) => {
+      const clamped = Math.max(1, Math.min(actualNumPages, targetPage))
+      if (doc?.id && clamped !== page) {
+        const entry =
+          navHistoryRef.current[doc.id] ??
+          (navHistoryRef.current[doc.id] = { back: [], forward: [] })
+        if (entry.back[entry.back.length - 1] !== page) {
+          entry.back.push(page)
+          if (entry.back.length > 64) entry.back.shift()
+        }
+        entry.forward = []
+      }
+      handleNavigation(clamped)
+    },
+    [actualNumPages, doc?.id, page, handleNavigation],
+  )
+
+  const goHistoryBack = useCallback(() => {
+    if (!doc?.id) return
+    const entry = navHistoryRef.current[doc.id]
+    if (!entry || entry.back.length === 0) return
+    const prev = entry.back.pop()!
+    if (entry.forward[entry.forward.length - 1] !== page) {
+      entry.forward.push(page)
+      if (entry.forward.length > 64) entry.forward.shift()
+    }
+    handleNavigation(prev)
+  }, [doc?.id, page, handleNavigation])
+
+  const goHistoryForward = useCallback(() => {
+    if (!doc?.id) return
+    const entry = navHistoryRef.current[doc.id]
+    if (!entry || entry.forward.length === 0) return
+    const next = entry.forward.pop()!
+    if (entry.back[entry.back.length - 1] !== page) {
+      entry.back.push(page)
+      if (entry.back.length > 64) entry.back.shift()
+    }
+    handleNavigation(next)
+  }, [doc?.id, page, handleNavigation])
+
+  const lastExternalSyncSeqRef = useRef<number>(-1)
+  useEffect(() => {
+    if (!externalPageSync) return
+    if (externalPageSync.seq === lastExternalSyncSeqRef.current) return
+    lastExternalSyncSeqRef.current = externalPageSync.seq
+    if (!isDocReady) return
+    const clampedTarget = Math.max(
+      1,
+      Math.min(actualNumPages, externalPageSync.page),
+    )
+    if (clampedTarget !== page) {
+      handleNavigation(clampedTarget, { fromExternalSync: true })
+    }
+  }, [externalPageSync, isDocReady, actualNumPages, page, handleNavigation])
+
+  const handleFormFieldsDetected = useCallback(
+    (pageIndex: number, fields: FormFieldDto[]) => {
+      setDetectedFormCountByPage((prev) =>
+        prev[pageIndex] === fields.length
+          ? prev
+          : { ...prev, [pageIndex]: fields.length },
+      )
+    },
+    [],
+  )
+
+  const handleFormFieldChange = useCallback(
+    (update: FormFieldUpdate, affectedUpdates?: FormFieldUpdate[]) => {
+      if (!doc?.id) return
+      const targetDocId = doc.id
+      const allUpdates = [update, ...(affectedUpdates ?? [])]
+      setFormDraftsByDoc((prev) => {
+        const nextDocDrafts = { ...(prev[targetDocId] ?? {}) }
+        for (const u of allUpdates) {
+          const key = getFormFieldDraftKey(u.page_index, u.annotation_index)
+          nextDocDrafts[key] = {
+            value: u.value ?? "",
+            checked: u.checked ?? false,
+          }
+        }
+        return { ...prev, [targetDocId]: nextDocDrafts }
+      })
+      setFormUpdatesByDoc((prev) => {
+        const nextDocUpdates = { ...(prev[targetDocId] ?? {}) }
+        for (const u of allUpdates) {
+          const key = getFormFieldDraftKey(u.page_index, u.annotation_index)
+          nextDocUpdates[key] = u
+        }
+        return { ...prev, [targetDocId]: nextDocUpdates }
+      })
+    },
+    [doc?.id],
+  )
+
+  const currentDocFormDrafts = useMemo(
+    () => (doc?.id ? (formDraftsByDoc[doc.id] ?? EMPTY_FORM_DRAFTS) : EMPTY_FORM_DRAFTS),
+    [doc?.id, formDraftsByDoc],
+  )
+
+  const handleInspectSignatures = useCallback(() => {
+    setShowSignatureModal(true)
   }, [])
 
-  const createSelectionAnnotation = useCallback(
-    (
-      kind: "highlight" | "underline" | "strikethrough" | "note",
-      colorOverride?: string,
-    ) => {
-      if (!textSelection || !doc?.id) return
-      const rects = normalizeTextSelectionRects(
-        textSelection.segments.map((s) => s.bounds),
-      )
-      if (rects.length === 0) return
-      const newId = crypto.randomUUID
-        ? crypto.randomUUID()
-        : Math.random().toString(36).slice(2, 10)
-      if (kind === "highlight") {
-        const chosenColor = colorOverride || toolSettings.highlightColor
-        if (colorOverride) {
-          setToolSettings({ highlightColor: colorOverride })
-        }
-        addAnnotation({
-          id: newId,
-          docId: doc.id,
-          page: textSelection.page,
-          type: "highlight",
-          color: chosenColor,
-          rects,
-          opacity: 0.42,
-          selectedText: textSelection.text,
-        })
-      } else if (kind === "note") {
-        const noteX = rects[0].x
-        const noteY = Math.max(8, rects[0].y - 6)
-        const initialNote = textSelection.text
-        addAnnotation({
-          id: newId,
-          docId: doc.id,
-          page: textSelection.page,
-          type: "note",
-          color: toolSettings.noteColor,
-          x: noteX,
-          y: noteY,
-          note: initialNote || "Note",
-        })
-        window.dispatchEvent(
-          new CustomEvent("aura:open-note-editor", {
-            detail: {
-              annotationId: newId,
-              docId: doc.id,
-              page: textSelection.page,
-              pdfX: noteX,
-              pdfY: noteY,
-              text: initialNote,
-              color: toolSettings.noteColor || "#F6D860",
-            },
-          }),
+  const prevPageRef = useRef(page)
+
+  const currentDocFormUpdates = useMemo(
+    () => (doc?.id ? Object.values(formUpdatesByDoc[doc.id] ?? {}) : []),
+    [doc?.id, formUpdatesByDoc],
+  )
+
+  const totalDetectedFormFields = useMemo(
+    () => Object.values(detectedFormCountByPage).reduce((a, b) => a + b, 0),
+    [detectedFormCountByPage],
+  )
+
+  const openOutputFileInReader = useCallback(
+    async (filePath: string) => {
+      try {
+        const fileName = filePath.split(/[\\/]/).pop() || "Document.pdf"
+        const existingDocs = useAppStore.getState().documents
+        const openedResult = await openPdfFilesDirect(
+          [{ path: filePath, name: fileName }],
+          existingDocs,
         )
-      } else {
-        addAnnotation({
-          id: newId,
-          docId: doc.id,
-          page: textSelection.page,
-          type: kind,
-          color: kind === "underline" ? "#3b82f6" : "#ef4444",
-          rects,
-          selectedText: textSelection.text,
-        })
+        if (openedResult.opened.length > 0) {
+          await saveDocument(openedResult.opened[0])
+          onOpenDoc(openedResult.opened[0])
+        }
+      } catch (err) {
+        onNotice?.(
+          `Saved file, but could not open tab automatically: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+        )
       }
-      clearSelection()
+    },
+    [saveDocument, onOpenDoc, onNotice],
+  )
+
+  const handleSaveForm = useCallback(
+    async (mode: "copy" | "flattened" | "overwrite") => {
+      if (!doc) return
+      if (!isTauriContext()) {
+        onNotice?.("Saving filled forms requires the desktop app", true)
+        return
+      }
+      if (mode === "overwrite" && !confirmOverwriteForm) {
+        setConfirmOverwriteForm(true)
+        return
+      }
+      const sourcePath = doc.path || doc.id
+      if (!sourcePath) {
+        onNotice?.("This document has no file path", true)
+        return
+      }
+      let outputPath = sourcePath
+      if (mode !== "overwrite") {
+        const suffix = mode === "flattened" ? " (flattened)" : " (filled)"
+        try {
+          const chosen = await save({
+            title:
+              mode === "flattened"
+                ? "Save Flattened PDF Copy"
+                : "Save Filled PDF Copy",
+            defaultPath: `${String(doc.name).replace(/\.pdf$/i, "")}${suffix}.pdf`,
+            filters: [{ name: "PDF", extensions: ["pdf"] }],
+          })
+          if (!chosen) return
+          outputPath = chosen
+        } catch (err: any) {
+          onNotice?.(
+            `Unable to open save dialog: ${String(err?.message || err)}`,
+            true,
+          )
+          return
+        }
+      }
+      setIsSavingForm(true)
+      try {
+        const result = await NativePdfEngine.saveFormFields(
+          doc.id,
+          sourcePath,
+          outputPath,
+          currentDocFormUpdates,
+          mode === "flattened",
+          mode === "overwrite",
+        )
+        setFormUpdatesByDoc((prev) => {
+          const next = { ...prev }
+          delete next[doc.id]
+          return next
+        })
+        setFormDraftsByDoc((prev) => {
+          const next = { ...prev }
+          delete next[doc.id]
+          return next
+        })
+        setConfirmOverwriteForm(false)
+        setShowSaveFormModal(false)
+        const appliedCount = Math.max(
+          0,
+          currentDocFormUpdates.length - (result.skipped_fields?.length ?? 0),
+        )
+        const skippedNote =
+          result.skipped_fields.length > 0
+            ? ` (${result.skipped_fields.length} read-only/choice field skipped)`
+            : ""
+        onNotice?.(
+          `Saved ${appliedCount} field change${appliedCount === 1 ? "" : "s"}${skippedNote}`,
+        )
+        if (mode === "overwrite") {
+          setReloadSeq((s) => s + 1)
+        } else {
+          await openOutputFileInReader(outputPath)
+        }
+      } catch (err: any) {
+        onNotice?.(`Failed to save form: ${String(err?.message || err)}`, true)
+      } finally {
+        setIsSavingForm(false)
+      }
     },
     [
-      textSelection,
-      doc?.id,
-      addAnnotation,
-      toolSettings.highlightColor,
-      toolSettings.noteColor,
-      setToolSettings,
-      clearSelection,
+      doc,
+      confirmOverwriteForm,
+      currentDocFormUpdates,
+      onNotice,
+      openOutputFileInReader,
     ],
   )
 
-  useEffect(() => {
-    clearSelection()
-  }, [doc?.id, activeTool, zoom, rotation, clearSelection])
-
-  // Dismiss selection & floating menu on outside pointerdown, collapsed native selection, or Escape
-  useEffect(() => {
-    if (!textSelection) return
-
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target as HTMLElement | null
-      if (target?.closest?.("[data-selection-popover]")) return
-      clearSelection()
-    }
-
-    const onSelectionChange = () => {
-      const sel = window.getSelection()
-      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
-        clearSelection()
-      } else {
-        updateSelectionAnchor()
-      }
-    }
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        clearSelection()
-      }
-    }
-
-    window.addEventListener("pointerdown", onPointerDown, true)
-    document.addEventListener("selectionchange", onSelectionChange)
-    window.addEventListener("keydown", onKeyDown)
-  
-  return () => {
-      window.removeEventListener("pointerdown", onPointerDown, true)
-      document.removeEventListener("selectionchange", onSelectionChange)
-      window.removeEventListener("keydown", onKeyDown)
-    }
-  }, [textSelection, clearSelection])
-
-  // Compute live anchor position directly above (or below) the selected text
-  const updateSelectionAnchor = useCallback(() => {
-    if (!textSelection) {
-      setSelectionAnchor(null)
+  const handleUnlockSubmit = useCallback(() => {
+    if (passwordInput.length === 0) {
+      setPasswordError("Please enter the document password.")
       return
     }
-    const containerEl = containerRef.current
-    if (!containerEl) return
-    const containerRect = containerEl.getBoundingClientRect()
-
-    // 1. Prioritize active native browser selection range
-    const sel = window.getSelection()
-    if (sel && !sel.isCollapsed && sel.rangeCount > 0) {
-      const range = sel.getRangeAt(0)
-      const rangeRect = range.getBoundingClientRect()
-      if (rangeRect.width > 0 && rangeRect.height > 0) {
-        // Selection relative to container
-        const rawX = (rangeRect.left + rangeRect.right) / 2 - containerRect.left
-        const topY = rangeRect.top - containerRect.top
-        const bottomY = rangeRect.bottom - containerRect.top
-
-        // If selection scrolled completely out of visible container
-        if (rangeRect.bottom < containerRect.top || rangeRect.top > containerRect.bottom) {
-          setSelectionAnchor(null)
-          return
-        }
-
-        const halfPopoverW = 185
-        const clampedX = Math.max(
-          halfPopoverW + 12,
-          Math.min(containerRect.width - halfPopoverW - 12, rawX),
-        )
-        const arrowOffset = Math.max(-125, Math.min(125, rawX - clampedX))
-
-        if (topY >= 62) {
-          setSelectionAnchor({
-            x: clampedX,
-            y: topY - 12,
-            placement: "above",
-            arrowOffset,
-          })
-        } else {
-          setSelectionAnchor({
-            x: clampedX,
-            y: bottomY + 12,
-            placement: "below",
-            arrowOffset,
-          })
-        }
-        return
-      }
-    }
-
-    // 2. Fallback: Spatial OCR or handwriting selection bounds
-    if (!textSelection.segments.length) {
-      setSelectionAnchor(null)
-      return
-    }
-
-    const pageEl = containerEl.querySelector<HTMLElement>(
-      `[data-page-index="${textSelection.page - 1}"]`,
-    )
-    if (!pageEl) {
-      setSelectionAnchor(null)
-      return
-    }
-
-    const viewportBoxes = textSelection.segments
-      .map((s) => s.viewportBounds)
-      .filter(
-        (b): b is { x: number; y: number; width: number; height: number } =>
-          Boolean(b && b.width > 0 && b.height > 0),
-      )
-    const merged = normalizeTextSelectionRects(viewportBoxes)
-    if (!merged.length) {
-      setSelectionAnchor(null)
-      return
-    }
-
-    const topLine = merged[0]
-    const bottomLine = merged[merged.length - 1]
-    const minX = Math.min(...merged.map((r) => r.x))
-    const maxX = Math.max(...merged.map((r) => r.x + r.width))
-    const centerInPage =
-      merged.length === 1
-        ? topLine.x + topLine.width / 2
-        : (minX + maxX) / 2
-
-    const pageRect = pageEl.getBoundingClientRect()
-
-    const rawX = pageRect.left - containerRect.left + centerInPage
-    const topY = pageRect.top - containerRect.top + topLine.y
-    const bottomY =
-      pageRect.top - containerRect.top + (bottomLine.y + bottomLine.height)
-
-    // Hide if scrolled completely out of visible container
-    if (bottomY < 0 || topY > containerRect.height) {
-      setSelectionAnchor(null)
-      return
-    }
-
-    const halfPopoverW = 185
-    const clampedX = Math.max(
-      halfPopoverW + 12,
-      Math.min(containerRect.width - halfPopoverW - 12, rawX),
-    )
-    const arrowOffset = Math.max(-125, Math.min(125, rawX - clampedX))
-
-    if (topY >= 62) {
-      setSelectionAnchor({
-        x: clampedX,
-        y: topY - 12,
-        placement: "above",
-        arrowOffset,
-      })
-    } else {
-      setSelectionAnchor({
-        x: clampedX,
-        y: bottomY + 12,
-        placement: "below",
-        arrowOffset,
-      })
-    }
-  }, [textSelection])
-
-  useLayoutEffect(() => {
-    updateSelectionAnchor()
-  }, [updateSelectionAnchor, zoom, rotation, viewMode, showThumbs, page])
-
-  useEffect(() => {
-    if (!textSelection) return
-    let rafId: number | null = null
-    const handleScrollOrResize = () => {
-      if (rafId !== null) return
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null
-        updateSelectionAnchor()
-      })
-    }
-    window.addEventListener("scroll", handleScrollOrResize, {
-      capture: true,
-      passive: true,
-    })
-    window.addEventListener("resize", handleScrollOrResize, { passive: true })
-  
-  return () => {
-      if (rafId !== null) window.cancelAnimationFrame(rafId)
-      window.removeEventListener("scroll", handleScrollOrResize, {
-        capture: true,
-      })
-      window.removeEventListener("resize", handleScrollOrResize)
-    }
-  }, [textSelection, updateSelectionAnchor])
-
-  useEffect(() => {
-    const onCopy = (event: KeyboardEvent) => {
-      if (
-        !textSelection ||
-        !(event.ctrlKey || event.metaKey) ||
-        event.key.toLowerCase() !== "c"
-      )
-        return
-      event.preventDefault()
-      void navigator.clipboard?.writeText(textSelection.text)
-    }
-    document.addEventListener("keydown", onCopy)
-  
-  return () => document.removeEventListener("keydown", onCopy)
-  }, [textSelection])
-
-  const handleTextSelection = useCallback((selection: TextSelection | null) => {
-    setTextSelection(selection)
-  }, [])
-
-  // In-document search via NativePdfEngine
-  useEffect(() => {
-    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current)
-
-    searchTimeoutRef.current = setTimeout(async () => {
-      if (!searchQuery || !doc?.id) {
-        setSearchMatches([])
-        setSearchResults({ current: 0, total: 0 })
-        setCurrentMatchIdx(0)
-        return
-      }
-
-      try {
-        const results = await NativePdfEngine.searchDocument(
-          doc.id,
-          searchQuery,
-        )
-        setSearchMatches(results)
-
-        let total = 0
-        for (const r of results) total += r.bounds.length
-
-        setSearchResults({ current: total > 0 ? 1 : 0, total })
-        setCurrentMatchIdx(0)
-
-        if (results.length > 0) {
-          handleScrollRef.current?.(results[0].page + 1)
-        }
-      } catch (e) {
-        console.error(e)
-      }
-    }, 300)
-
-  
-  return () => clearTimeout(searchTimeoutRef.current)
-  }, [searchQuery, doc?.id])
+    setPasswordError(null)
+    setIsUnlocking(true)
+    pendingPasswordRef.current = passwordInput
+    setReloadSeq((s) => s + 1)
+  }, [passwordInput])
 
   // Dynamic sliding-window recognition: quietly pre-process [page - 2 ... page + 2] as user scrolls
   useEffect(() => {
@@ -737,7 +791,94 @@ export default function PdfReader({
     }
   }, [doc?.id, page, actualNumPages])
 
-  // Initialize PDF document and outline
+  // Directional idle bitmap & page-meta prefetching so page turns/scrolls hit warm cache.
+  useEffect(() => {
+    const docId = doc?.id
+    if (!docId || !isDocReady || actualNumPages <= 0) return
+
+    const prevPage = prevPageRef.current
+    const dir = page >= prevPage ? 1 : -1
+    prevPageRef.current = page
+
+    // Drop stale directional idle prefetches (priority <= 15) while keeping
+    // mounted sidebar thumbnails (priority 25/35) alive across page turns & zoom.
+    NativePdfEngine.cancelPendingRendersBelow(docId, 15)
+
+    // In fit-width mode, ContinuousView derives each page's fitted zoom from containerWidth;
+    // avoid prefetching mismatched-scale bitmaps in that mode.
+    if (fitMode === "width" && viewMode.includes("continuous")) return
+
+    const cur = page - 1
+    const rawCandidates =
+      viewMode === "two-page" || viewMode === "two-page-continuous"
+        ? [cur + 2 * dir, cur + 2 * dir + 1, cur - dir, cur - 2 * dir]
+        : [cur + dir, cur - dir, cur + 2 * dir]
+
+    const candidates: number[] = []
+    for (const pIdx of rawCandidates) {
+      if (pIdx >= 0 && pIdx < actualNumPages && pIdx !== cur && !candidates.includes(pIdx)) {
+        candidates.push(pIdx)
+      }
+    }
+    if (candidates.length === 0) return
+
+    const controller = new AbortController()
+    let cancelled = false
+    let idleId: number | null = null
+    let timerId: ReturnType<typeof setTimeout> | null = null
+
+    const runPrefetch = async () => {
+      for (const pIdx of candidates) {
+        if (cancelled || controller.signal.aborted) break
+        try {
+          const meta =
+            NativePdfEngine.getCachedPageMeta(docId, pIdx) ??
+            (await NativePdfEngine.getPageMeta(docId, pIdx))
+          if (cancelled || controller.signal.aborted) break
+          const vp = NativePdfEngine.getViewport(meta, zoom / 100, rotation)
+          const scale = computeRenderScale(vp.width, vp.height, zoom)
+          if (NativePdfEngine.getBestCachedRender(docId, pIdx, scale, rotation)?.exact) {
+            continue
+          }
+          await NativePdfEngine.renderPage(
+            docId,
+            pIdx,
+            scale,
+            rotation,
+            15,
+            controller.signal,
+          )
+        } catch (err: any) {
+          if (err?.name === "AbortError" || cancelled) break
+        }
+      }
+    }
+
+    const ric = (window as any).requestIdleCallback
+    const cic = (window as any).cancelIdleCallback
+    if (typeof ric === "function") {
+      idleId = ric(() => {
+        if (!cancelled) void runPrefetch()
+      }, { timeout: 220 })
+    } else {
+      timerId = setTimeout(() => {
+        if (!cancelled) void runPrefetch()
+      }, 150)
+    }
+
+    return () => {
+      cancelled = true
+      controller.abort()
+      if (idleId !== null && typeof cic === "function") {
+        cic(idleId)
+      }
+      if (timerId !== null) {
+        clearTimeout(timerId)
+      }
+    }
+  }, [doc?.id, isDocReady, page, actualNumPages, zoom, rotation, viewMode, fitMode])
+
+  // Initialize PDF document
   useEffect(() => {
     const docId = doc?.id
     if (!docId) return
@@ -747,26 +888,12 @@ export default function PdfReader({
     async function initPdf() {
       if (!doc) return
 
-      const loadOutline = async () => {
-        try {
-          const items = await NativePdfEngine.getOutline(doc.id)
-          if (active && generation === initGenerationRef.current) {
-            setOutlineItems(Array.isArray(items) ? items : [])
-          }
-        } catch {
-          if (active && generation === initGenerationRef.current) {
-            setOutlineItems([])
-          }
-        }
-      }
-
       const cached = NativePdfEngine.getCachedDocument(doc.id)
       if (cached) {
         if (active && generation === initGenerationRef.current) {
           setIsDocReady(true)
           setActualNumPages(cached.num_pages)
           setDocLoadError(null)
-          void loadOutline()
         }
         return
       }
@@ -777,41 +904,99 @@ export default function PdfReader({
           throw new Error("PDF file path is unavailable")
         }
 
-        const pdfDoc = await NativePdfEngine.openDocument(doc.id, nativePath)
+        const hadPendingPassword = Boolean(pendingPasswordRef.current)
+        const pdfDoc = await NativePdfEngine.openDocument(
+          doc.id,
+          nativePath,
+          pendingPasswordRef.current,
+        )
+        pendingPasswordRef.current = undefined
 
         if (active && generation === initGenerationRef.current) {
           setIsDocReady(true)
           setActualNumPages(pdfDoc.num_pages)
           setDocLoadError(null)
-          void loadOutline()
+          setPasswordRequired(false)
+          setPasswordError(null)
+          setIsUnlocking(false)
+          setPasswordInput("")
+          const isEncryptedDoc =
+            hadPendingPassword ||
+            Boolean(doc.encrypted) ||
+            doc.excerpt === ENCRYPTED_PDF_EXCERPT ||
+            NativePdfEngine.isDocumentEncrypted(doc.id)
+          if (isEncryptedDoc) {
+            NativePdfEngine.markDocumentEncrypted(doc.id)
+          }
+          if (
+            doc.pages !== pdfDoc.num_pages ||
+            (isEncryptedDoc &&
+              (!doc.encrypted || doc.excerpt !== ENCRYPTED_PDF_EXCERPT))
+          ) {
+            const updatedDoc = {
+              ...doc,
+              pages: pdfDoc.num_pages,
+              encrypted: isEncryptedDoc || doc.encrypted,
+              excerpt: isEncryptedDoc ? ENCRYPTED_PDF_EXCERPT : doc.excerpt,
+            }
+            set({ doc: updatedDoc })
+            void saveDocument(updatedDoc)
+          }
         }
       } catch (err: any) {
+        pendingPasswordRef.current = undefined
         if (active && generation === initGenerationRef.current) {
           console.error("[READER] init failed", {
             docId: doc.id,
             generation,
             error: err,
           })
-          const message = String(err?.message ?? "")
-          setDocLoadError(
+          const message =
+            typeof err === "string"
+              ? err
+              : String(err?.message || err || "")
+          setIsUnlocking(false)
+          if (
+            message.includes("INCORRECT_PASSWORD") ||
             message.includes("PASSWORD_PROTECTED")
-              ? "This PDF is password protected. Encrypted documents are not supported yet — remove the password in another app, then reopen it here."
-              : message || "Failed to load PDF natively",
-          )
+          ) {
+            NativePdfEngine.markDocumentEncrypted(doc.id)
+            if (!doc.encrypted || doc.excerpt !== ENCRYPTED_PDF_EXCERPT) {
+              const updatedDoc = {
+                ...doc,
+                encrypted: true,
+                excerpt: ENCRYPTED_PDF_EXCERPT,
+              }
+              set({ doc: updatedDoc })
+              void saveDocument(updatedDoc)
+            }
+          }
+          if (message.includes("INCORRECT_PASSWORD")) {
+            setPasswordRequired(true)
+            setPasswordError("Incorrect password. Please try again.")
+            setDocLoadError("PASSWORD_PROTECTED")
+          } else if (message.includes("PASSWORD_PROTECTED")) {
+            setPasswordRequired(true)
+            setPasswordError(null)
+            setDocLoadError("PASSWORD_PROTECTED")
+          } else {
+            setPasswordRequired(false)
+            setPasswordError(null)
+            setDocLoadError(message || "Failed to load PDF natively")
+          }
         }
       }
     }
 
     setIsDocReady(false)
     setDocLoadError(null)
-    setOutlineItems([])
     initPdf()
 
   
   return () => {
       active = false
     }
-  }, [doc?.id, doc?.path])
+  }, [doc?.id, doc?.path, reloadSeq])
 
   useEffect(() => {
     setPageInput(String(page))
@@ -847,7 +1032,10 @@ export default function PdfReader({
     showZoomMenu ||
     showPalette ||
     showAnnotateMenu ||
-    showDocInfo
+    showDocInfo ||
+    showSignatureModal ||
+    showOrganizer ||
+    showSaveFormModal
 
   useEffect(() => {
     if (anyMenuOpen) {
@@ -882,129 +1070,6 @@ export default function PdfReader({
   return () => window.removeEventListener("pointerdown", onPointerDown)
   }, [showMore, showViewMenu, showZoomMenu, showAnnotateMenu, closeAllMenus])
 
-  async function handleFit(
-    mode: "page" | "width" | "actual",
-    isResize = false,
-    showHud = true,
-  ): Promise<boolean> {
-    if (!doc?.id) return false
-    if (!isResize) setFitMode(mode)
-    if (mode === "actual") {
-      setZoom(100, false, showHud)
-      return true
-    }
-    if (
-      !containerRef.current ||
-      containerRef.current.clientWidth <= 0 ||
-      containerRef.current.clientHeight <= 0
-    ) {
-      return false
-    }
-    const meta = await NativePdfEngine.getPageMeta(doc.id, page - 1)
-    const viewport = NativePdfEngine.getViewport(meta, 1, rotation)
-
-    if (!containerRef.current) return false
-    const availW = containerRef.current.clientWidth - 32
-    const availH = containerRef.current.clientHeight - 16
-
-    const pageW = viewport.width
-    const pageH = viewport.height
-
-    let nextZoom: number
-    if (mode === "page") {
-      const scaleW = availW / pageW
-      const scaleH = availH / pageH
-      nextZoom = Math.max(10, Math.floor(Math.min(scaleW, scaleH) * 100))
-    } else {
-      const scaleW = availW / pageW
-      nextZoom = Math.max(10, Math.floor(scaleW * 100))
-    }
-    setZoom(nextZoom, true, showHud)
-    return true
-  }
-
-  useEffect(() => {
-    if (!isDocReady || !doc?.id || zoom > 0) return
-    let active = true
-    const generation = initGenerationRef.current
-    const requestedMode = fitMode === "width" ? "width" : "page"
-    let fitting = false
-
-    async function fitAfterMount() {
-      if (fitting || !doc?.id) return
-      const container = containerRef.current
-      if (
-        !container ||
-        container.clientWidth <= 0 ||
-        container.clientHeight <= 0
-      )
-        return
-      fitting = true
-      try {
-        const fitted = await handleFit(requestedMode, false, false)
-        if (!fitted || !active || generation !== initGenerationRef.current)
-          return
-      } catch (error) {
-        if (!active || generation !== initGenerationRef.current) return
-        const message = error instanceof Error ? error.message : String(error)
-        console.error("[READER] fit failed", {
-          docId: doc.id,
-          generation,
-          error,
-        })
-        setDocLoadError(`Unable to prepare the first page: ${message}`)
-      } finally {
-        fitting = false
-      }
-    }
-
-    void fitAfterMount()
-    const container = containerRef.current
-    const observer = container
-      ? new ResizeObserver(() => void fitAfterMount())
-      : null
-    if (observer && container) observer.observe(container)
-  
-  return () => {
-      active = false
-      observer?.disconnect()
-    }
-  }, [isDocReady, doc?.id, zoom, fitMode, page, rotation])
-
-  function nextMatch() {
-    if (searchResults.total === 0) return
-    let nextIdx = currentMatchIdx + 1
-    if (nextIdx >= searchResults.total) nextIdx = 0
-    setCurrentMatchIdx(nextIdx)
-
-    let count = 0
-    for (const r of searchMatches) {
-      if (nextIdx >= count && nextIdx < count + r.bounds.length) {
-        handleScrollRef.current?.(r.page + 1)
-        break
-      }
-      count += r.bounds.length
-    }
-    setSearchResults({ current: nextIdx + 1, total: searchResults.total })
-  }
-
-  function prevMatch() {
-    if (searchResults.total === 0) return
-    let prevIdx = currentMatchIdx - 1
-    if (prevIdx < 0) prevIdx = searchResults.total - 1
-    setCurrentMatchIdx(prevIdx)
-
-    let count = 0
-    for (const r of searchMatches) {
-      if (prevIdx >= count && prevIdx < count + r.bounds.length) {
-        handleScrollRef.current?.(r.page + 1)
-        break
-      }
-      count += r.bounds.length
-    }
-    setSearchResults({ current: prevIdx + 1, total: searchResults.total })
-  }
-
   function handleReaderPointerMove(e: React.PointerEvent) {
     top.onPointerMove(e)
     bottom.onPointerMove(e)
@@ -1021,779 +1086,8 @@ export default function PdfReader({
   }
 
   function jumpPage(n: number) {
-    handleNavigation(n)
+    navigateWithHistory(n)
   }
-
-  const showZoomHud = useCallback((pct: number, persistMs = 650) => {
-    const hud = pinchHudRef.current
-    if (!hud) return
-    hud.textContent = `${Math.round(pct)}%`
-    hud.classList.remove("opacity-0", "scale-95")
-    hud.classList.add("opacity-100", "scale-100")
-    if (pinchHudTimerRef.current) clearTimeout(pinchHudTimerRef.current)
-    pinchHudTimerRef.current = setTimeout(() => {
-      pinchHudTimerRef.current = null
-      const el = pinchHudRef.current
-      if (!el) return
-      el.classList.remove("opacity-100", "scale-100")
-      el.classList.add("opacity-0", "scale-95")
-    }, persistMs)
-  }, [])
-
-  const findAnchorTarget = useCallback(
-    (
-      scrollEl: HTMLElement,
-      previewEl: HTMLElement,
-      clientX: number,
-      clientY: number,
-    ): { el: HTMLElement; pageIndex: number | null } => {
-      const candidates = Array.from(
-        scrollEl.querySelectorAll<HTMLElement>("[data-page-index]"),
-      )
-      if (candidates.length === 0) return { el: previewEl, pageIndex: null }
-
-      let bestEl = candidates[0]
-      let bestDist = Infinity
-      for (const candidate of candidates) {
-        const r = candidate.getBoundingClientRect()
-        const dx =
-          clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0
-        const dy =
-          clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0
-        const dist = dx * dx + dy * dy
-        if (dist < bestDist) {
-          bestDist = dist
-          bestEl = candidate
-          if (dist === 0) break
-        }
-      }
-      const rawIdx = bestEl.getAttribute("data-page-index")
-      const parsedIdx = rawIdx !== null ? Number(rawIdx) : NaN
-      return {
-        el: bestEl,
-        pageIndex: Number.isFinite(parsedIdx) ? parsedIdx : null,
-      }
-    },
-    [],
-  )
-
-  const getZoomElements = useCallback((): {
-    scrollEl: HTMLElement | null
-    previewEl: HTMLElement | null
-  } => {
-    if (viewMode.includes("continuous")) {
-      return {
-        scrollEl: continuousViewRef.current?.getScrollElement() ?? null,
-        previewEl: continuousViewRef.current?.getPreviewElement() ?? null,
-      }
-    }
-    return {
-      scrollEl: canvasContainerRef.current,
-      previewEl: previewWrapperRef.current,
-    }
-  }, [viewMode])
-
-  const applyPinchTransformToDom = useCallback(
-    (state: NonNullable<typeof pinchStateRef.current>) => {
-      const ratio = state.currentScale / state.baseZoom
-      const { tx, ty } = computeClampedPinchTransform({
-        baseLeft: state.basePreviewRect.left,
-        baseTop: state.basePreviewRect.top,
-        baseWidth: state.basePreviewRect.width,
-        baseHeight: state.basePreviewRect.height,
-        availLeft: state.availLeft,
-        availTop: state.availTop,
-        availWidth: state.availWidth,
-        availHeight: state.availHeight,
-        curClientX: state.curClientX,
-        curClientY: state.curClientY,
-        lastClientX: state.lastClientX,
-        lastClientY: state.lastClientY,
-        lastTx: state.lastTx,
-        lastTy: state.lastTy,
-        lastRatio: state.lastRatio,
-        nextRatio: ratio,
-        centerVertical: state.centerVertical,
-      })
-      state.lastClientX = state.curClientX
-      state.lastClientY = state.curClientY
-      state.lastTx = tx
-      state.lastTy = ty
-      state.lastRatio = ratio
-      state.previewEl.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${ratio})`
-    },
-    [],
-  )
-
-  const commitPinchZoom = useCallback(() => {
-    const state = pinchStateRef.current
-    if (!state || !state.active) return
-
-    if (state.wheelTimer) {
-      clearTimeout(state.wheelTimer)
-      state.wheelTimer = null
-    }
-    if (state.rafId !== null) {
-      cancelAnimationFrame(state.rafId)
-      state.rafId = null
-      applyPinchTransformToDom(state)
-    }
-
-    const finalZoom = Math.max(
-      10,
-      Math.min(500, Math.round(state.currentScale)),
-    )
-    const { previewEl, scrollEl, curClientX, curClientY, baseZoom } = state
-    const lastTx = state.lastTx
-    const lastTy = state.lastTy
-
-    state.active = false
-    pinchStateRef.current = null
-
-    if (finalZoom === baseZoom) {
-      previewEl.style.transform = ""
-      previewEl.style.transformOrigin = ""
-      previewEl.style.transition = ""
-      if (Math.abs(lastTx) > 0.5) {
-        scrollEl.scrollLeft = Math.max(0, scrollEl.scrollLeft - lastTx)
-      }
-      if (Math.abs(lastTy) > 0.5) {
-        scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop - lastTy)
-      }
-      showZoomHud(baseZoom, 350)
-      return
-    }
-
-    // Measure anchor from the live scaled DOM BEFORE React re-renders so there is zero
-    // 1-frame snap-back flash; transform stays until useLayoutEffect commits finalZoom.
-    const anchor = findAnchorTarget(scrollEl, previewEl, curClientX, curClientY)
-    const elRect = anchor.el.getBoundingClientRect()
-    const u =
-      elRect.width > 0 ? (curClientX - elRect.left) / elRect.width : 0.5
-    const v =
-      elRect.height > 0 ? (curClientY - elRect.top) / elRect.height : 0.5
-
-    pendingZoomAnchorRef.current = {
-      scrollEl,
-      previewEl,
-      pageIndex: anchor.pageIndex,
-      u,
-      v,
-      focalClientX: curClientX,
-      focalClientY: curClientY,
-      beforeAnchorScreenX: curClientX,
-      beforeAnchorScreenY: curClientY,
-      prevZoom: baseZoom,
-      animateFlip: false,
-      clearPinchTransform: true,
-      settleRect: {
-        left: elRect.left,
-        top: elRect.top,
-        width: elRect.width,
-        height: elRect.height,
-      },
-    }
-
-    setFitMode("manual")
-    targetZoomRef.current = finalZoom
-    showZoomHud(finalZoom, 550)
-    set({ zoom: finalZoom })
-  }, [set, findAnchorTarget, showZoomHud, applyPinchTransformToDom])
-
-  const applyAnchoredZoom = useCallback(
-    (
-      targetZoom: number,
-      focalPoint?: { clientX: number; clientY: number },
-      preserveFitMode = false,
-      showHud = true,
-    ) => {
-      const nextZoom = Math.max(10, Math.min(500, Math.round(targetZoom)))
-      if (nextZoom === zoomRef.current) return
-
-      // Clean up any in-flight pinch preview before applying discrete zoom
-      if (pinchStateRef.current?.active) {
-        const s = pinchStateRef.current
-        if (s.wheelTimer) clearTimeout(s.wheelTimer)
-        if (s.rafId !== null) cancelAnimationFrame(s.rafId)
-        s.previewEl.style.transform = ""
-        s.previewEl.style.transformOrigin = ""
-        s.previewEl.style.transition = ""
-        pinchStateRef.current = null
-      }
-
-      if (activeZoomAnimRef.current) {
-        activeZoomAnimRef.current.cancel()
-        activeZoomAnimRef.current = null
-      }
-
-      const { scrollEl, previewEl } = getZoomElements()
-      if (scrollEl && previewEl) {
-        const scrollRect = scrollEl.getBoundingClientRect()
-        const focalX =
-          focalPoint?.clientX ?? scrollRect.left + scrollRect.width / 2
-        const focalY =
-          focalPoint?.clientY ?? scrollRect.top + scrollRect.height / 2
-        const anchor = findAnchorTarget(scrollEl, previewEl, focalX, focalY)
-        const elRect = anchor.el.getBoundingClientRect()
-        const u = elRect.width > 0 ? (focalX - elRect.left) / elRect.width : 0.5
-        const v =
-          elRect.height > 0 ? (focalY - elRect.top) / elRect.height : 0.5
-
-        pendingZoomAnchorRef.current = {
-          scrollEl,
-          previewEl,
-          pageIndex: anchor.pageIndex,
-          u,
-          v,
-          focalClientX: focalX,
-          focalClientY: focalY,
-          beforeAnchorScreenX: focalX,
-          beforeAnchorScreenY: focalY,
-          prevZoom: zoomRef.current,
-          animateFlip: true,
-          clearPinchTransform: false,
-        }
-      }
-
-      if (!preserveFitMode) setFitMode("manual")
-      targetZoomRef.current = nextZoom
-      if (showHud) showZoomHud(nextZoom, 550)
-      set({ zoom: nextZoom })
-    },
-    [getZoomElements, findAnchorTarget, set, showZoomHud],
-  )
-
-  function zoomIn() {
-    const cur = zoomRef.current
-    const step = cur >= 200 ? 25 : 10
-    applyAnchoredZoom(Math.min(500, cur + step))
-  }
-
-  function zoomOut() {
-    const cur = zoomRef.current
-    const step = cur > 200 ? 25 : 10
-    applyAnchoredZoom(Math.max(10, cur - step))
-  }
-
-  function setZoom(z: number, preserveFitMode = false, showHud = true) {
-    const next = Math.max(10, Math.min(500, Math.round(z)))
-    if (next === zoomRef.current) {
-      if (!preserveFitMode) setFitMode("manual")
-      return
-    }
-    applyAnchoredZoom(next, undefined, preserveFitMode, showHud)
-  }
-
-  useLayoutEffect(() => {
-    if (viewMode.includes("continuous")) {
-      continuousViewRef.current?.measureNow()
-    }
-
-    const anchor = pendingZoomAnchorRef.current
-    if (!anchor) return
-    pendingZoomAnchorRef.current = null
-
-    const { scrollEl, previewEl } = anchor
-    if (anchor.clearPinchTransform) {
-      previewEl.style.transform = ""
-      previewEl.style.transformOrigin = ""
-      previewEl.style.transition = ""
-    }
-
-    const applyAnchorScroll = () => {
-      const targetEl =
-        anchor.pageIndex !== null
-          ? scrollEl.querySelector<HTMLElement>(
-              `[data-page-index="${anchor.pageIndex}"]`,
-            ) ?? previewEl
-          : previewEl
-      if (!targetEl) return null
-      const elRect = targetEl.getBoundingClientRect()
-      const desiredLeft = anchor.focalClientX - anchor.u * elRect.width
-      const desiredTop = anchor.focalClientY - anchor.v * elRect.height
-      const dx = elRect.left - desiredLeft
-      const dy = elRect.top - desiredTop
-      if (Math.abs(dx) > 0.5) {
-        scrollEl.scrollLeft = Math.max(0, scrollEl.scrollLeft + dx)
-      }
-      if (Math.abs(dy) > 0.5) {
-        scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + dy)
-      }
-      return targetEl
-    }
-
-    const anchoredEl = applyAnchorScroll()
-
-    const playZoomTransition = (
-      tx: number,
-      ty: number,
-      invScale: number,
-      duration: number,
-    ) => {
-      const reducedMotion =
-        useAppStore.getState().reduceMotion ||
-        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
-      if (reducedMotion || typeof previewEl.animate !== "function") return
-
-      activeZoomAnimRef.current?.cancel()
-      const anim = previewEl.animate(
-        [
-          {
-            transformOrigin: "0 0",
-            transform: `translate3d(${tx}px, ${ty}px, 0) scale(${invScale})`,
-          },
-          {
-            transformOrigin: "0 0",
-            transform: "translate3d(0px, 0px, 0px) scale(1)",
-          },
-        ],
-        {
-          duration,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-        },
-      )
-      activeZoomAnimRef.current = anim
-      anim.onfinish = () => {
-        if (activeZoomAnimRef.current === anim) {
-          activeZoomAnimRef.current = null
-        }
-      }
-    }
-
-    if (
-      anchor.animateFlip &&
-      anchoredEl &&
-      anchor.prevZoom > 0 &&
-      zoom > 0 &&
-      anchor.prevZoom !== zoom
-    ) {
-      const afterElRect = anchoredEl.getBoundingClientRect()
-      const pRect = previewEl.getBoundingClientRect()
-      const invScale = Math.max(0.25, Math.min(4, anchor.prevZoom / zoom))
-      const afterX = afterElRect.left + anchor.u * afterElRect.width
-      const afterY = afterElRect.top + anchor.v * afterElRect.height
-      const localX = afterX - pRect.left
-      const localY = afterY - pRect.top
-      const tx =
-        anchor.beforeAnchorScreenX - afterX + (1 - invScale) * localX
-      const ty =
-        anchor.beforeAnchorScreenY - afterY + (1 - invScale) * localY
-      playZoomTransition(tx, ty, invScale, 165)
-    } else if (
-      anchor.clearPinchTransform &&
-      !viewMode.includes("continuous") &&
-      anchoredEl &&
-      anchor.settleRect
-    ) {
-      const afterElRect = anchoredEl.getBoundingClientRect()
-      const before = anchor.settleRect
-      const dx = Math.abs(before.left - afterElRect.left)
-      const dy = Math.abs(before.top - afterElRect.top)
-      const dw = Math.abs(before.width - afterElRect.width)
-      if (dx > 1.5 || dy > 1.5 || dw > 2) {
-        const pRect = previewEl.getBoundingClientRect()
-        const invScale =
-          afterElRect.width > 0
-            ? Math.max(0.5, Math.min(2, before.width / afterElRect.width))
-            : 1
-        const localX = afterElRect.left - pRect.left
-        const localY = afterElRect.top - pRect.top
-        const tx = before.left - afterElRect.left + (1 - invScale) * localX
-        const ty = before.top - afterElRect.top + (1 - invScale) * localY
-        playZoomTransition(tx, ty, invScale, 90)
-      }
-    }
-
-    if (anchor.clearPinchTransform && viewMode.includes("continuous")) {
-      const frame = requestAnimationFrame(() => {
-        applyAnchorScroll()
-      })
-      return () => cancelAnimationFrame(frame)
-    }
-  }, [zoom, viewMode])
-
-  useEffect(() => {
-    targetZoomRef.current = zoom
-  }, [zoom])
-
-  useEffect(() => {
-    return () => {
-      if (pinchHudTimerRef.current) {
-        clearTimeout(pinchHudTimerRef.current)
-        pinchHudTimerRef.current = null
-      }
-    }
-  }, [])
-
-  const commitPinchZoomRef = useRef(commitPinchZoom)
-  commitPinchZoomRef.current = commitPinchZoom
-
-  useEffect(() => {
-    const container = containerRef.current
-    if (!container) return
-
-    const schedulePinchFrame = () => {
-      const state = pinchStateRef.current
-      if (!state || !state.active) return
-      showZoomHud(state.currentScale, 450)
-      if (state.rafId !== null) return
-      state.rafId = requestAnimationFrame(() => {
-        const current = pinchStateRef.current
-        if (!current || !current.active) return
-        current.rafId = null
-        applyPinchTransformToDom(current)
-      })
-    }
-
-    const startPinchSession = (
-      clientX: number,
-      clientY: number,
-      startDist = 0,
-    ) => {
-      const { scrollEl, previewEl } = getZoomElements()
-      if (!scrollEl || !previewEl) return null
-
-      if (activeZoomAnimRef.current) {
-        activeZoomAnimRef.current.cancel()
-        activeZoomAnimRef.current = null
-      }
-
-      const basePreviewRect = previewEl.getBoundingClientRect()
-      const scrollRect = scrollEl.getBoundingClientRect()
-      const stageEl = previewEl.parentElement
-      const stageStyle = stageEl ? getComputedStyle(stageEl) : null
-      const padLeft = stageStyle ? parseFloat(stageStyle.paddingLeft) || 0 : 0
-      const padRight = stageStyle ? parseFloat(stageStyle.paddingRight) || 0 : 0
-      const padTop = stageStyle ? parseFloat(stageStyle.paddingTop) || 0 : 0
-      const padBottom = stageStyle
-        ? parseFloat(stageStyle.paddingBottom) || 0
-        : 0
-
-      const availLeft = scrollRect.left + scrollEl.clientLeft + padLeft
-      const availTop = scrollRect.top + scrollEl.clientTop + padTop
-      const availWidth = Math.max(0, scrollEl.clientWidth - padLeft - padRight)
-      const availHeight = Math.max(
-        0,
-        scrollEl.clientHeight - padTop - padBottom,
-      )
-
-      previewEl.style.transformOrigin = "0 0"
-      previewEl.style.transition = "none"
-
-      const initialZoom = zoomRef.current > 0 ? zoomRef.current : 100
-      const state = {
-        active: true,
-        baseZoom: initialZoom,
-        touchAnchorZoom: initialZoom,
-        currentScale: initialZoom,
-        curClientX: clientX,
-        curClientY: clientY,
-        lastClientX: clientX,
-        lastClientY: clientY,
-        lastTx: 0,
-        lastTy: 0,
-        lastRatio: 1,
-        availLeft,
-        availTop,
-        availWidth,
-        availHeight,
-        centerVertical: !viewMode.includes("continuous"),
-        basePreviewRect,
-        scrollEl,
-        previewEl,
-        wheelTimer: null,
-        rafId: null,
-        startDist,
-      }
-      pinchStateRef.current = state
-      return state
-    }
-
-    const isIgnoredPinchTarget = (target: EventTarget | null) => {
-      const el = target instanceof Element ? target : null
-      if (!el) return false
-      return Boolean(
-        el.closest("[role='dialog']") ||
-          el.closest("[data-reader-sidebar]") ||
-          el.closest("[data-menu-container]") ||
-          el.closest("[data-selection-popover]"),
-      )
-    }
-
-    const isContainerVisible = () => {
-      const rect = container.getBoundingClientRect()
-      return rect.width > 0 && rect.height > 0
-    }
-
-    const getPointerPair = (
-      pointers: Map<number, { clientX: number; clientY: number }>,
-    ) => {
-      const iter = pointers.values()
-      const first = iter.next().value
-      const second = iter.next().value
-      if (!first || !second) return null
-      const dist = Math.hypot(
-        second.clientX - first.clientX,
-        second.clientY - first.clientY,
-      )
-      if (dist <= 0) return null
-      return {
-        dist,
-        midX: (first.clientX + second.clientX) / 2,
-        midY: (first.clientY + second.clientY) / 2,
-      }
-    }
-
-    const activeTouchPointers = new Map<
-      number,
-      { clientX: number; clientY: number }
-    >()
-    let touchEventActive = false
-
-    const handleWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return
-      if (!isContainerVisible() || zoomRef.current <= 0) return
-      e.preventDefault()
-
-      if (isIgnoredPinchTarget(e.target)) {
-        return
-      }
-      e.stopPropagation()
-
-      const rawDelta =
-        e.deltaMode === 1
-          ? e.deltaY * 16
-          : e.deltaMode === 2
-            ? e.deltaY * 400
-            : e.deltaY
-
-      let state = pinchStateRef.current
-      if (!state || !state.active) {
-        if (rawDelta === 0) return
-        window.getSelection()?.removeAllRanges()
-        state = startPinchSession(e.clientX, e.clientY, 0)
-        if (!state) return
-      } else {
-        state.curClientX = e.clientX
-        state.curClientY = e.clientY
-      }
-
-      if (rawDelta !== 0) {
-        const isDiscreteWheel = Math.abs(rawDelta) >= 40
-        const clamped = isDiscreteWheel
-          ? Math.sign(rawDelta) * Math.min(120, Math.abs(rawDelta))
-          : Math.max(-36, Math.min(36, rawDelta))
-        const sensitivity = isDiscreteWheel ? 0.0022 : 0.0115
-        const factor = Math.exp(-clamped * sensitivity)
-
-        state.currentScale = Math.max(
-          10,
-          Math.min(500, state.currentScale * factor),
-        )
-        schedulePinchFrame()
-      }
-
-      if (state.wheelTimer) clearTimeout(state.wheelTimer)
-      state.wheelTimer = setTimeout(() => {
-        commitPinchZoomRef.current()
-      }, 180)
-    }
-
-    const beginOrReanchorTouchPinch = (
-      midX: number,
-      midY: number,
-      dist: number,
-    ) => {
-      const existing = pinchStateRef.current
-      if (existing?.active) {
-        if (existing.wheelTimer) {
-          clearTimeout(existing.wheelTimer)
-          existing.wheelTimer = null
-        }
-        existing.startDist = dist
-        existing.touchAnchorZoom = existing.currentScale
-        existing.curClientX = midX
-        existing.curClientY = midY
-        return
-      }
-      startPinchSession(midX, midY, dist)
-    }
-
-    const handleTouchStart = (e: TouchEvent) => {
-      if (e.touches.length < 2) return
-      if (!isContainerVisible() || zoomRef.current <= 0) return
-      if (isIgnoredPinchTarget(e.target)) return
-
-      const [t1, t2] = [e.touches[0], e.touches[1]]
-      const dist = Math.hypot(
-        t2.clientX - t1.clientX,
-        t2.clientY - t1.clientY,
-      )
-      if (dist <= 0) return
-
-      touchEventActive = true
-      e.preventDefault()
-      e.stopPropagation()
-      window.getSelection()?.removeAllRanges()
-
-      const midX = (t1.clientX + t2.clientX) / 2
-      const midY = (t1.clientY + t2.clientY) / 2
-      beginOrReanchorTouchPinch(midX, midY, dist)
-    }
-
-    const handleTouchMove = (e: TouchEvent) => {
-      if (!touchEventActive || e.touches.length < 2) return
-      const state = pinchStateRef.current
-      if (!state?.active || state.startDist <= 0) return
-
-      e.preventDefault()
-      e.stopPropagation()
-      const [t1, t2] = [e.touches[0], e.touches[1]]
-      const dist = Math.hypot(
-        t2.clientX - t1.clientX,
-        t2.clientY - t1.clientY,
-      )
-      if (dist <= 0) return
-
-      state.curClientX = (t1.clientX + t2.clientX) / 2
-      state.curClientY = (t1.clientY + t2.clientY) / 2
-      const nextScale = (dist / state.startDist) * state.touchAnchorZoom
-      state.currentScale = Math.max(10, Math.min(500, nextScale))
-
-      schedulePinchFrame()
-    }
-
-    const handleTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
-        touchEventActive = false
-        if (pinchStateRef.current?.active && pinchStateRef.current.startDist > 0) {
-          commitPinchZoomRef.current()
-        }
-      }
-    }
-
-    // Fallback for Windows touch drivers that dispatch PointerEvents without TouchEvents
-    const handlePointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== "touch") return
-      if (!isContainerVisible() || zoomRef.current <= 0) return
-      if (isIgnoredPinchTarget(e.target)) return
-
-      activeTouchPointers.set(e.pointerId, {
-        clientX: e.clientX,
-        clientY: e.clientY,
-      })
-
-      if (touchEventActive || activeTouchPointers.size < 2) return
-      const pair = getPointerPair(activeTouchPointers)
-      if (!pair) return
-
-      if (e.cancelable) e.preventDefault()
-      window.getSelection()?.removeAllRanges()
-      beginOrReanchorTouchPinch(pair.midX, pair.midY, pair.dist)
-    }
-
-    const handlePointerMove = (e: PointerEvent) => {
-      if (e.pointerType !== "touch" || !activeTouchPointers.has(e.pointerId)) {
-        return
-      }
-      activeTouchPointers.set(e.pointerId, {
-        clientX: e.clientX,
-        clientY: e.clientY,
-      })
-
-      if (touchEventActive || activeTouchPointers.size < 2) return
-      const state = pinchStateRef.current
-      if (!state?.active || state.startDist <= 0) return
-
-      const pair = getPointerPair(activeTouchPointers)
-      if (!pair) return
-
-      if (e.cancelable) e.preventDefault()
-      state.curClientX = pair.midX
-      state.curClientY = pair.midY
-      const nextScale = (pair.dist / state.startDist) * state.touchAnchorZoom
-      state.currentScale = Math.max(10, Math.min(500, nextScale))
-      schedulePinchFrame()
-    }
-
-    const handlePointerUpOrCancel = (e: PointerEvent) => {
-      if (e.pointerType !== "touch") return
-      activeTouchPointers.delete(e.pointerId)
-      if (
-        !touchEventActive &&
-        activeTouchPointers.size < 2 &&
-        pinchStateRef.current?.active &&
-        pinchStateRef.current.startDist > 0
-      ) {
-        commitPinchZoomRef.current()
-      }
-    }
-
-    window.addEventListener("wheel", handleWheel, {
-      capture: true,
-      passive: false,
-    })
-    container.addEventListener("touchstart", handleTouchStart, {
-      capture: true,
-      passive: false,
-    })
-    container.addEventListener("touchmove", handleTouchMove, {
-      capture: true,
-      passive: false,
-    })
-    container.addEventListener("touchend", handleTouchEnd, {
-      capture: true,
-      passive: true,
-    })
-    container.addEventListener("touchcancel", handleTouchEnd, {
-      capture: true,
-      passive: true,
-    })
-    container.addEventListener("pointerdown", handlePointerDown, {
-      capture: true,
-      passive: false,
-    })
-    container.addEventListener("pointermove", handlePointerMove, {
-      capture: true,
-      passive: false,
-    })
-    container.addEventListener("pointerup", handlePointerUpOrCancel, {
-      capture: true,
-      passive: true,
-    })
-    container.addEventListener("pointercancel", handlePointerUpOrCancel, {
-      capture: true,
-      passive: true,
-    })
-
-    return () => {
-      activeTouchPointers.clear()
-      touchEventActive = false
-      window.removeEventListener("wheel", handleWheel, true)
-      container.removeEventListener("touchstart", handleTouchStart, true)
-      container.removeEventListener("touchmove", handleTouchMove, true)
-      container.removeEventListener("touchend", handleTouchEnd, true)
-      container.removeEventListener("touchcancel", handleTouchEnd, true)
-      container.removeEventListener("pointerdown", handlePointerDown, true)
-      container.removeEventListener("pointermove", handlePointerMove, true)
-      container.removeEventListener("pointerup", handlePointerUpOrCancel, true)
-      container.removeEventListener(
-        "pointercancel",
-        handlePointerUpOrCancel,
-        true,
-      )
-      if (pinchStateRef.current) {
-        if (pinchStateRef.current.wheelTimer)
-          clearTimeout(pinchStateRef.current.wheelTimer)
-        if (pinchStateRef.current.rafId !== null)
-          cancelAnimationFrame(pinchStateRef.current.rafId)
-        pinchStateRef.current.previewEl.style.transform = ""
-        pinchStateRef.current.previewEl.style.transformOrigin = ""
-        pinchStateRef.current.previewEl.style.transition = ""
-        pinchStateRef.current = null
-      }
-    }
-  }, [viewMode, getZoomElements, showZoomHud, applyPinchTransformToDom])
 
   function rotate() {
     set({ rotation: (rotation + 90) % 360 })
@@ -1804,7 +1098,7 @@ export default function PdfReader({
   }
 
   const toggleProReaderMode = useCallback(() => {
-    setIsProReaderMode((prev) => {
+    setProReaderMode((prev) => {
       const next = !prev
       if (!next) {
         top.reveal()
@@ -1812,11 +1106,11 @@ export default function PdfReader({
       }
       return next
     })
-  }, [top.reveal, bottom.reveal])
+  }, [setProReaderMode, top.reveal, bottom.reveal])
 
   function handleBackToLibrary() {
     if (isProReaderMode) {
-      setIsProReaderMode(false)
+      setProReaderMode(false)
     }
     onBack()
   }
@@ -1856,8 +1150,15 @@ export default function PdfReader({
   async function handleAddCurrentToLibrary() {
     closeAllMenus()
     if (!doc) return
-    await addDocumentToLibrary(doc.id)
-    onNotice?.(`Added "${doc.name}" to Library`)
+    try {
+      await addDocumentToLibrary(doc.id)
+      onNotice?.(`Added "${doc.name}" to Library`)
+    } catch (err: any) {
+      onNotice?.(
+        `Failed to add document to Library: ${String(err?.message || err)}`,
+        true,
+      )
+    }
   }
 
   /** Writes the current annotations into a new PDF, leaving the original untouched. */
@@ -1890,6 +1191,7 @@ export default function PdfReader({
       if (!destination) return
 
       const exported = await invoke<number>("pdf_export_annotated", {
+        docId: doc.id,
         sourcePath,
         destination,
         annotations: payload,
@@ -1902,35 +1204,30 @@ export default function PdfReader({
     }
   }
 
-  /** Renders a single page to a data URL for the print preview thumbnail. */
+  /** Renders a single page to a data URL for the print preview sheet. */
   const renderPrintPreview = useCallback(
-    async (pageIndex: number, scale: number): Promise<string | null> => {
+    async (
+      pageIndex: number,
+      scale: number,
+      includeAnnotations = true,
+    ): Promise<string | null> => {
+      if (!doc?.id) return null
       try {
-        const bytes = await NativePdfEngine.renderPage(doc.id, pageIndex, scale, 0, 100)
-        if (bytes.byteLength < 8) return null
-        const header = new DataView(bytes.buffer, bytes.byteOffset, 8)
-        const width = header.getUint32(0, true)
-        const height = header.getUint32(4, true)
-        if (!width || !height || bytes.byteLength < 8 + width * height * 4) {
-          return null
-        }
-        const canvas = document.createElement("canvas")
-        canvas.width = width
-        canvas.height = height
-        const context = canvas.getContext("2d", { alpha: false })
-        if (!context) return null
-        const pixels = new Uint8ClampedArray(
-          bytes.buffer,
-          bytes.byteOffset + 8,
-          width * height * 4,
+        const pageAnnotations = includeAnnotations
+          ? (useAnnotationStore.getState().annotations[doc.id] ?? [])
+          : []
+        const result = await renderPrintablePageCanvas(
+          doc.id,
+          pageIndex,
+          pageAnnotations,
+          { scale, rotation },
         )
-        context.putImageData(new ImageData(pixels as any, width, height), 0, 0)
-        return canvas.toDataURL("image/png")
+        return result ? result.canvas.toDataURL("image/png") : null
       } catch {
         return null
       }
     },
-    [doc.id],
+    [doc?.id, rotation],
   )
 
   /**
@@ -1940,13 +1237,20 @@ export default function PdfReader({
   async function handlePrint(
     indexes: number[],
     includeAnnotations: boolean,
+    orientation: PrintOrientation = "auto",
+    onAfterPrint?: () => void,
   ) {
     if (!doc) return
     try {
       const pageAnnotations = includeAnnotations
         ? (useAnnotationStore.getState().annotations[doc.id] ?? [])
         : []
-      const printed = await printPages(doc.id, indexes, pageAnnotations)
+      const printed = await printPages(doc.id, indexes, pageAnnotations, {
+        docTitle: doc.name.replace(/\.pdf$/i, ""),
+        rotation,
+        orientation,
+        onAfterPrint,
+      })
       if (printed === 0) {
         onNotice?.("Nothing could be rendered for printing", true)
       }
@@ -1982,13 +1286,12 @@ export default function PdfReader({
       },
     },
     {
-      id: "outline",
-      label: "Open Outline",
+      id: "bookmarks",
+      label: "Open Bookmarks",
       category: "Navigation",
-      shortcut: "O",
       action: () => {
         setShowThumbs(true)
-        setThumbsTab("outline")
+        setThumbsTab("bookmarks")
       },
     },
     {
@@ -2038,6 +1341,24 @@ export default function PdfReader({
       label: "Actual size",
       category: "View",
       action: () => handleFit("actual"),
+    },
+    {
+      id: "surface-original",
+      label: "Page surface: Original paper",
+      category: "View",
+      action: () => setPageAppearance("original"),
+    },
+    {
+      id: "surface-sepia",
+      label: "Page surface: Sepia warm paper",
+      category: "View",
+      action: () => setPageAppearance("sepia"),
+    },
+    {
+      id: "surface-dark",
+      label: "Page surface: Dark night reading",
+      category: "View",
+      action: () => setPageAppearance("dark"),
     },
     {
       id: "pro-reader",
@@ -2109,6 +1430,49 @@ export default function PdfReader({
       label: "Print",
       category: "Document",
       action: () => setShowPrintPreview(true),
+    },
+    {
+      id: "organize-pages",
+      label: "Organize Pages",
+      category: "Document",
+      action: () => setShowOrganizer(true),
+    },
+    ...(currentDocFormUpdates.length > 0 || totalDetectedFormFields > 0
+      ? [
+          {
+            id: "save-form",
+            label: "Save Filled Form Copy",
+            category: "Document" as const,
+            action: () => {
+              setConfirmOverwriteForm(false)
+              setShowSaveFormModal(true)
+            },
+          },
+        ]
+      : []),
+    ...(onToggleSplitView
+      ? [
+          {
+            id: "split-view",
+            label: isSplitActive ? "Exit Split View" : "Split View",
+            category: "View" as const,
+            action: onToggleSplitView,
+          },
+        ]
+      : []),
+    {
+      id: "history-back",
+      label: "History Back",
+      category: "Navigation",
+      shortcut: "Alt+←",
+      action: goHistoryBack,
+    },
+    {
+      id: "history-forward",
+      label: "History Forward",
+      category: "Navigation",
+      shortcut: "Alt+→",
+      action: goHistoryForward,
     },
     {
       id: "select",
@@ -2211,936 +1575,188 @@ export default function PdfReader({
       }))
 
   // ── Keyboard shortcuts ────────────────────────────────────
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const tag = (e.target as HTMLElement).tagName
-      const inInput = tag === "INPUT" || tag === "TEXTAREA"
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "Tab") {
-        e.preventDefault()
-        if (tabs.length > 1) {
-          const nextIdx = e.shiftKey
-            ? (activeTabIdx - 1 + tabs.length) % tabs.length
-            : (activeTabIdx + 1) % tabs.length
-          onTabChange(nextIdx)
-        }
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "w") {
-        e.preventDefault()
-        onTabClose(activeTabIdx)
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault()
-        setShowPalette(true)
-        setPaletteQuery("")
-        setPaletteIdx(0)
-        setTimeout(() => paletteRef.current?.focus(), 50)
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
-        e.preventDefault()
-        bottom.reveal()
-        if (pageInputRef.current) {
-          pageInputRef.current.focus()
-          pageInputRef.current.select()
-        } else {
-          setShowPalette(true)
-          setPaletteQuery(String(page))
-          setTimeout(() => paletteRef.current?.focus(), 50)
-        }
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "o") {
-        e.preventDefault()
-        handleOpenAnotherPdf()
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
-        e.preventDefault()
-        setShowSearch(true)
-        setTimeout(() => searchRef.current?.focus(), 50)
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && (e.key === "=" || e.key === "+")) {
-        e.preventDefault()
-        zoomIn()
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "-") {
-        e.preventDefault()
-        zoomOut()
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "0") {
-        e.preventDefault()
-        void handleFit(e.shiftKey ? "width" : "page")
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && ["1", "2", "3", "4"].includes(e.key)) {
-        e.preventDefault()
-        const modes: Record<string, ViewMode> = {
-          "1": "single",
-          "2": "two-page",
-          "3": "continuous",
-          "4": "two-page-continuous",
-        }
-        setViewMode(modes[e.key])
-        return
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c" && !inInput) {
-        const nativeSelected = window.getSelection()?.toString().trim()
-        if (!nativeSelected && textSelection?.text) {
-          e.preventDefault()
-          void navigator.clipboard?.writeText(textSelection.text)
-          return
-        }
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault()
-        if (doc?.id) {
-          if (e.shiftKey) redoAnnotations(doc.id)
-          else undoAnnotations(doc.id)
-        }
-        return
-      }
-
-      if (showPalette) {
-        if (e.key === "ArrowDown") {
-          e.preventDefault()
-          setPaletteIdx((i) => Math.min(filteredCmds.length - 1, i + 1))
-        } else if (e.key === "ArrowUp") {
-          e.preventDefault()
-          setPaletteIdx((i) => Math.max(0, i - 1))
-        } else if (e.key === "Enter") {
-          e.preventDefault()
-          filteredCmds[paletteIdx]?.action()
-          setShowPalette(false)
-        } else if (e.key === "Escape") {
-          setShowPalette(false)
-        }
-        return
-      }
-
-      if (inInput) return
-
-
-      switch (e.key) {
-        case "ArrowRight":
-        case "ArrowDown":
-          nextPage()
-          break
-        case "ArrowLeft":
-        case "ArrowUp":
-          prevPage()
-          break
-        case "Home":
-          e.preventDefault()
-          jumpPage(1)
-          break
-        case "End":
-          e.preventDefault()
-          jumpPage(actualNumPages)
-          break
-        case "r":
-        case "R":
-          rotate()
-          break
-        case "f":
-        case "F":
-          toggleProReaderMode()
-          break
-        case "b":
-        case "B":
-          toggleBookmark()
-          break
-        case "p":
-        case "P":
-          setShowThumbs((v) => !(v && thumbsTab === "pages"))
-          setThumbsTab("pages")
-          break
-        case "o":
-        case "O":
-          setShowThumbs((v) => !(v && thumbsTab === "outline"))
-          setThumbsTab("outline")
-          break
-        case "h":
-        case "H":
-          if (textSelection) createSelectionAnnotation("highlight")
-          else
-            setActiveTool((t) => (t === "highlight" ? "select" : "highlight"))
-          break
-        case "u":
-        case "U":
-          if (textSelection) createSelectionAnnotation("underline")
-          break
-        case "s":
-        case "S":
-          if (textSelection) createSelectionAnnotation("strikethrough")
-          break
-        case "v":
-        case "V":
-          setActiveTool("select")
-          break
-        case "d":
-        case "D":
-          setActiveTool((t) => (t === "pen" ? "select" : "pen"))
-          break
-
-        case "n":
-        case "N":
-          setActiveTool((t) => (t === "note" ? "select" : "note"))
-          break
-        case "e":
-        case "E":
-          setActiveTool((t) => (t === "eraser" ? "select" : "eraser"))
-          break
-        case "Tab":
-          e.preventDefault()
-          top.toggleManual()
-          bottom.toggleManual()
-          break
-        case "F11":
-          e.preventDefault()
-          void toggleFullscreen()
-          break
-        case "Escape":
-          e.preventDefault()
-          if (showDocInfo) {
-            setShowDocInfo(false)
-          } else if (showPalette) {
-            setShowPalette(false)
-          } else if (
-            showMore ||
-            showViewMenu ||
-            showZoomMenu ||
-            showAnnotateMenu
-          ) {
-            closeAllMenus()
-          } else if (showSearch) {
-            setShowSearch(false)
-            setSearchQuery("")
-          } else if (textSelection) {
-            clearSelection()
-          } else if (activeTool !== "select") {
-            setActiveTool("select")
-          } else if (isProReaderMode) {
-            setIsProReaderMode(false)
-            top.reveal()
-            bottom.reveal()
-          }
-          break
-      }
-    }
-
-    window.addEventListener("keydown", onKey)
-    return () => window.removeEventListener("keydown", onKey)
-  }, [
+  useReaderShortcuts({
+    keyboardActive,
+    docId: doc?.id,
+    tabs,
+    activeTabIdx,
+    page,
+    actualNumPages,
+    isProReaderMode,
     showPalette,
+    paletteIdx,
+    filteredCmds,
     showSearch,
     showThumbs,
     thumbsTab,
     showDocInfo,
-    isFullscreen,
-    setFullscreen,
-    top.toggleManual,
-    bottom.toggleManual,
-    bottom.reveal,
-    showAnnotateMenu,
+    showSignatureModal,
+    showSaveFormModal,
     showMore,
     showViewMenu,
     showZoomMenu,
-    closeAllMenus,
-    filteredCmds,
-    paletteIdx,
-    page,
-    actualNumPages,
-    zoom,
-    rotation,
-    viewMode,
-    bookmarks,
+    showAnnotateMenu,
     activeTool,
     textSelection,
-    textSelection,
-    clearSelection,
-    doc?.id,
-    undoAnnotations,
-    redoAnnotations,
-    createSelectionAnnotation,
-    tabs,
-    activeTabIdx,
+    pageInputRef,
+    paletteRef,
+    bottomReveal: bottom.reveal,
+    topReveal: top.reveal,
+    topToggleManual: top.toggleManual,
+    bottomToggleManual: bottom.toggleManual,
+    setProReaderMode,
+    toggleProReaderMode,
+    toggleFullscreen,
     onTabChange,
     onTabClose,
-    onBack,
-  ])
+    setShowPalette,
+    setPaletteQuery,
+    setPaletteIdx,
+    handleOpenAnotherPdf,
+    setShowPrintPreview,
+    openSearch,
+    closeSearch,
+    zoomIn,
+    zoomOut,
+    handleFit,
+    setViewMode,
+    undoAnnotations,
+    redoAnnotations,
+    goHistoryBack,
+    goHistoryForward,
+    nextPage,
+    prevPage,
+    jumpPage,
+    rotate,
+    toggleBookmark,
+    setShowThumbs,
+    setThumbsTab,
+    setShowSignatureModal,
+    createSelectionAnnotation,
+    setActiveTool,
+    setShowSaveFormModal,
+    setConfirmOverwriteForm,
+    setShowDocInfo,
+    closeAllMenus,
+    clearSelection,
+  })
 
   const sortedBookmarks = useMemo(
     () => [...bookmarks].sort((a, b) => a.page - b.page),
     [bookmarks],
   )
 
+  const canUndo = useAnnotationStore((s) =>
+    doc?.id ? (s.undoStack[doc.id]?.length ?? 0) > 0 : false,
+  )
+  const canRedo = useAnnotationStore((s) =>
+    doc?.id ? (s.redoStack[doc.id]?.length ?? 0) > 0 : false,
+  )
+
   // Guard — all hooks are declared above this line, so early return is 100% safe
   if (!tab || !doc) return null
 
   const twoZoom = zoom
-  const panelW = showThumbs ? 224 : 0
+  const panelW = showThumbs ? readerSidebarWidth : 0
+  const bookmarkThumbWidth = Math.max(116, Math.floor(readerSidebarWidth - 28))
+  const isUnifiedSplitHeader = Boolean(splitToolbarHost && splitViewConfig)
 
-  const renderTabBar = (extraClassName = "") => (
-    <div
-      className={`shrink-0 flex items-center bg-background border-b border-border/80 overflow-x-auto h-9 min-h-9 px-2 gap-1 select-none ${extraClassName}`}
-      onPointerEnter={() => top.hold("hover")}
-      onPointerLeave={() => top.release("hover")}
-    >
-      {tabs.map((t, i) => {
-        const isActive = i === activeTabIdx
+  const isDocInteractive =
+    isDocReady && !docLoadError && !passwordRequired && zoom > 0
 
-      
-  return (
-          <div
-            key={t.doc?.id}
-            onClick={() => onTabChange(i)}
-            className={`relative flex items-center gap-2 px-3 h-7 shrink-0 cursor-pointer rounded-md border transition-all duration-150 ease-out min-w-[130px] max-w-[280px] group ${
-              closingTabId === t.doc?.id
-                ? "opacity-0 scale-95 -translate-y-0.5"
-                : ""
-            } ${
-              isActive
-                ? "bg-card text-foreground font-medium border-border/80 shadow-xs"
-                : "bg-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground border-transparent"
-            }`}
-          >
-            <FileTextIcon
-              size={12}
-              className={`shrink-0 ${
-                isActive ? "text-primary" : "text-muted-foreground/60"
-              }`}
-            />
-            <span className="text-[11.5px] truncate flex-1 tracking-tight">
-              {t.doc.name}
-            </span>
-            <button
-              onClick={(e) => {
-                e.stopPropagation()
-                if (closingTabId) return
-                setClosingTabId(t.doc.id)
-                window.setTimeout(() => {
-                  onTabClose(i)
-                  setClosingTabId(null)
-                }, 160)
-              }}
-              className={`shrink-0 p-1 rounded-sm transition-colors ml-auto ${
-                isActive
-                  ? "text-muted-foreground/80 hover:text-foreground hover:bg-muted"
-                  : "opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground hover:bg-muted"
-              }`}
-              title="Close tab (Ctrl+W)"
-            >
-              <XIcon size={10} />
-            </button>
-          </div>
-        )
-      })}
-      <button
-        onClick={() => void handleOpenAnotherPdf()}
-        className="w-7 h-7 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors shrink-0 ml-0.5"
-        title="Open another PDF (Ctrl+O)"
-      >
-        <PlusIcon size={13} />
-      </button>
-    </div>
+  const topChrome = (
+    <ReaderToolbar
+      doc={doc}
+      tabs={tabs}
+      activeTabIdx={activeTabIdx}
+      closingTabId={closingTabId}
+      setClosingTabId={setClosingTabId}
+      onTabChange={onTabChange}
+      onTabClose={onTabClose}
+      onTabReorder={onTabReorder}
+      onOpenAnotherPdf={handleOpenAnotherPdf}
+      isProReaderMode={isProReaderMode}
+      hideTabStrip={hideTabStrip}
+      isUnifiedSplitHeader={isUnifiedSplitHeader}
+      splitViewConfig={splitViewConfig}
+      topVisible={top.visible}
+      topHoldHover={() => top.hold("hover")}
+      topReleaseHover={() => top.release("hover")}
+      topSurfaceProps={top.surfaceProps}
+      isDocInteractive={isDocInteractive}
+      onBackToLibrary={handleBackToLibrary}
+      showThumbs={showThumbs}
+      onToggleThumbs={() => setShowThumbs((v) => !v)}
+      showSearch={showSearch}
+      searchRef={searchRef}
+      searchQuery={searchQuery}
+      searchResults={searchResults}
+      onSearchQueryChange={setSearchQuery}
+      onOpenSearch={openSearch}
+      onCloseSearch={closeSearch}
+      onPrevMatch={prevMatch}
+      onNextMatch={nextMatch}
+      activeTool={activeTool}
+      setActiveTool={setActiveTool}
+      showAnnotateMenu={showAnnotateMenu}
+      onToggleAnnotateMenu={toggleAnnotateMenu}
+      toolSettings={toolSettings}
+      setToolSettings={setToolSettings}
+      showViewMenu={showViewMenu}
+      setShowViewMenu={setShowViewMenu}
+      onToggleViewMenu={toggleViewMenu}
+      viewMode={viewMode}
+      onSetViewMode={setViewMode}
+      fitMode={fitMode}
+      onFit={handleFit}
+      pageAppearance={pageAppearance}
+      onSetPageAppearance={setPageAppearance}
+      zoom={zoom}
+      showZoomMenu={showZoomMenu}
+      setShowZoomMenu={setShowZoomMenu}
+      onToggleZoomMenu={toggleZoomMenu}
+      onZoomIn={zoomIn}
+      onZoomOut={zoomOut}
+      onSetZoom={(z) => setZoom(z)}
+      isBookmarked={isBookmarked}
+      onToggleBookmark={toggleBookmark}
+      totalDetectedFormFields={totalDetectedFormFields}
+      formUpdateCount={currentDocFormUpdates.length}
+      onOpenSaveFormModal={() => {
+        setConfirmOverwriteForm(false)
+        setShowSaveFormModal(true)
+      }}
+      showOrganizer={showOrganizer}
+      onOpenOrganizer={() => setShowOrganizer(true)}
+      onToggleSplitView={onToggleSplitView}
+      isSplitActive={isSplitActive}
+      onToggleProReaderMode={toggleProReaderMode}
+      showMore={showMore}
+      setShowMore={setShowMore}
+      onToggleMoreMenu={toggleMoreMenu}
+      onAddCurrentToLibrary={handleAddCurrentToLibrary}
+      onExportAnnotated={handleExportAnnotated}
+      onOpenPrintPreview={() => setShowPrintPreview(true)}
+      onOpenDocInfo={() => setShowDocInfo(true)}
+      onOpenPalette={() => {
+        setShowPalette(true)
+        setPaletteQuery("")
+      }}
+    />
   )
 
-  if (!tab || !doc) {
-  
-  return (
-      <div className="flex flex-col items-center justify-center h-full bg-background text-foreground p-6 select-none font-sans gap-3">
-        <AuraLogo size={48} className="opacity-80 hover:opacity-100 transition-opacity" />
-        <p className="text-sm text-muted-foreground">No document available to display</p>
-        <button
-          onClick={onBack}
-          className="mt-1 px-4 py-2 rounded-xl text-xs font-semibold bg-primary text-primary-foreground hover:opacity-90 shadow-sm transition-all active:scale-[0.98]"
-        >
-          Return to Dashboard
-        </button>
-      </div>
-    )
-  }
-
-
   return (
     <div
+      ref={readerRootRef}
       className="flex flex-col bg-muted/60 dark:bg-background h-full relative overflow-hidden select-none"
       onPointerMove={handleReaderPointerMove}
       style={{ touchAction: "pan-x pan-y" }}
     >
-      {/* ── PINNED TAB BAR (Normal mode: tabs pinned at very top) ─── */}
-      {!isProReaderMode && renderTabBar("relative z-40")}
-
-      {/* ── HEADER (DOCUMENT TOOLBAR / "Unit 4 COA bar") ───────────── */}
-      <header
-        {...top.surfaceProps}
-        className={`absolute inset-x-0 z-30 shadow-2xl transition-[transform,opacity] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-          isProReaderMode ? "top-0" : "top-8"
-        } ${
-          top.visible
-            ? "translate-y-0 opacity-100 pointer-events-auto"
-            : "-translate-y-full opacity-0 pointer-events-none"
-        }`}
-      >
-        {/* ── TOP TOOLBAR ("Unit 4 COA bar") ─────────────────── */}
-        <div className="shrink-0 flex items-center h-11 px-3 gap-1.5 bg-card border-b border-border">
-          {/* Left: back + title */}
-          <button
-            onClick={handleBackToLibrary}
-            className="flex items-center gap-1.5 px-1.5 py-1.5 rounded-md text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0"
-            title="Back to library (Esc)"
-          >
-            <ArrowLeftIcon size={16} />
-            <span className="hidden sm:inline max-w-[200px] truncate text-foreground font-medium text-[12px]">
-              {doc.name}
-            </span>
-          </button>
-
-          {/* Pages/bookmarks/outline toggle */}
-          <ToolBtn
-            onClick={() => setShowThumbs((v) => !v)}
-            title="Pages, Bookmarks & Outline (P / O)"
-            active={showThumbs}
-          >
-            <LayersIcon size={16} />
-          </ToolBtn>
-
-
-          {/* Right: Search | Annotate Dropdown | View | Bookmark | Fullscreen | More */}
-          <div className="flex items-center gap-1 ml-auto">
-            {/* Search */}
-            {showSearch ? (
-              <div className="flex items-center gap-1.5 bg-muted rounded-md border border-border px-2 py-1 focus-within:border-foreground/25 transition-colors">
-                <SearchIcon
-                  size={14}
-                  className="text-muted-foreground shrink-0"
-                />
-                <input
-                  ref={searchRef}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.shiftKey ? prevMatch() : nextMatch()
-                    }
-                  }}
-                  placeholder="Search in document…"
-                  className="w-36 text-[11px] bg-transparent text-foreground placeholder:text-muted-foreground outline-none focus:outline-none focus-visible:outline-none"
-                />
-                {searchQuery && (
-                  <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                    {searchResults.total > 0
-                      ? `${searchResults.current} / ${searchResults.total}`
-                      : "0"}
-                  </span>
-                )}
-                {searchQuery && searchResults.total > 0 && (
-                  <div className="flex items-center gap-0.5 border-l border-border pl-1.5 ml-1">
-                    <button
-                      onClick={prevMatch}
-                      className="text-muted-foreground hover:text-foreground p-0.5 rounded"
-                    >
-                      <ChevronLeftIcon size={12} />
-                    </button>
-                    <button
-                      onClick={nextMatch}
-                      className="text-muted-foreground hover:text-foreground p-0.5 rounded"
-                    >
-                      <ChevronRightIcon size={12} />
-                    </button>
-                  </div>
-                )}
-                <div className="h-3.5 w-px bg-border mx-1 shrink-0" />
-                <button
-                  onClick={() => {
-                    setShowSearch(false)
-                    setSearchQuery("")
-                  }}
-                  className="text-muted-foreground hover:text-foreground p-0.5 rounded"
-                >
-                  <XIcon size={11} />
-                </button>
-              </div>
-            ) : (
-              <ToolBtn
-                onClick={() => {
-                  setShowSearch(true)
-                  setTimeout(() => searchRef.current?.focus(), 50)
-                }}
-                title={`Search (${MOD_LABEL}+F)`}
-              >
-                <SearchIcon size={16} />
-              </ToolBtn>
-            )}
-
-            <div className="h-4 w-px bg-border mx-0.5 shrink-0" />
-
-            {/* Annotate dropdown */}
-            <div className="relative">
-              <ToolBtn
-                data-menu-trigger="annotate"
-                onClick={toggleAnnotateMenu}
-                title="Annotation tools (V, H, D, N, E)"
-                active={showAnnotateMenu || activeTool !== "select"}
-              >
-                <div className="relative flex items-center justify-center">
-                  {activeTool === "highlight" ? (
-                    <HighlighterIcon size={16} />
-                  ) : activeTool === "pen" ? (
-                    <PenIcon size={16} />
-                  ) : activeTool === "note" ? (
-                    <StickyNoteIcon size={16} />
-                  ) : activeTool === "eraser" ? (
-                    <EraserIcon size={16} />
-                  ) : (
-                    <HighlighterIcon size={16} />
-                  )}
-                  {activeTool !== "select" && (
-                    <span className="absolute -top-1 -right-1 w-1.5 h-1.5 rounded-full bg-primary ring-1 ring-card" />
-                  )}
-                </div>
-              </ToolBtn>
-
-              {showAnnotateMenu && (
-                <div
-                  data-menu-container="annotate"
-                  className="absolute top-full right-0 mt-1.5 bg-card/95 border border-border rounded-xl shadow-xl py-1 px-1 w-44 z-50 dropdown-in backdrop-blur-md"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <div className="flex flex-col gap-0.5">
-                    {[
-                      {
-                        id: "select" as const,
-                        label: "Select",
-                        icon: MousePointerIcon,
-                        sc: "V",
-                      },
-                      {
-                        id: "highlight" as const,
-                        label: "Highlighter",
-                        icon: HighlighterIcon,
-                        sc: "H",
-                      },
-                      {
-                        id: "pen" as const,
-                        label: "Pen",
-                        icon: PenIcon,
-                        sc: "D",
-                      },
-                      {
-                        id: "note" as const,
-                        label: "Sticky Note",
-                        icon: StickyNoteIcon,
-                        sc: "N",
-                      },
-                      {
-                        id: "eraser" as const,
-                        label: "Eraser",
-                        icon: EraserIcon,
-                        sc: "E",
-                      },
-                    ].map(({ id, label, icon: Icon, sc }) => {
-                      const isActive = activeTool === id
-
-                      return (
-                        <div key={id}>
-                          <button
-                            onClick={() => {
-                              // Selecting the tool reveals its options in place below;
-                              // the menu no longer closes and re-opens elsewhere.
-                              setActiveTool(id)
-                            }}
-                            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[11px] transition-colors ${
-                              isActive
-                                ? "bg-primary text-primary-foreground font-semibold shadow-xs"
-                                : "text-foreground hover:bg-muted"
-                            }`}
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <Icon
-                                size={12}
-                                className={
-                                  isActive
-                                    ? "text-primary-foreground"
-                                    : "text-muted-foreground"
-                                }
-                              />
-                              <span>{label}</span>
-                            </div>
-                            <kbd
-                              className={`text-[9px] font-mono ${
-                                isActive
-                                  ? "text-primary-foreground/80"
-                                  : "text-muted-foreground"
-                              }`}
-                            >
-                              {sc}
-                            </kbd>
-                          </button>
-
-                          {/* Tool options live with the tool, not in a separate pill. */}
-                          {isActive && id !== "select" && (
-                            <div className="mx-1 mb-1 mt-1 rounded-lg border border-border/70 bg-secondary/60 p-2">
-                              {(id === "highlight" || id === "pen") && (
-                                <div
-                                  className="mb-2 flex flex-wrap items-center gap-1.5"
-                                  role="listbox"
-                                  aria-label={
-                                    id === "highlight"
-                                      ? "Highlighter colour"
-                                      : "Pen colour"
-                                  }
-                                >
-                                  {paletteFor(id).map((swatch) => {
-                                    const current =
-                                      id === "highlight"
-                                        ? toolSettings.highlightColor
-                                        : toolSettings.penColor
-                                    const selected =
-                                      swatch.value.toLowerCase() ===
-                                      current.toLowerCase()
-                                    return (
-                                      <button
-                                        key={swatch.value}
-                                        type="button"
-                                        role="option"
-                                        aria-selected={selected}
-                                        title={swatch.label ?? swatch.value}
-                                        onClick={() =>
-                                          setToolSettings(
-                                            id === "highlight"
-                                              ? { highlightColor: swatch.value }
-                                              : { penColor: swatch.value },
-                                          )
-                                        }
-                                        className="h-5 w-5 rounded-full transition-transform duration-150 hover:scale-110"
-                                        style={{
-                                          backgroundColor: swatch.value,
-                                          boxShadow: selected
-                                            ? "0 0 0 2px var(--card), 0 0 0 3.5px var(--primary)"
-                                            : "inset 0 0 0 1px rgba(255,255,255,0.25)",
-                                        }}
-                                      />
-                                    )
-                                  })}
-                                </div>
-                              )}
-
-                              <div className="flex items-center gap-1">
-                                {(id === "eraser"
-                                  ? [
-                                      { label: "S", value: 14 },
-                                      { label: "M", value: 24 },
-                                      { label: "L", value: 40 },
-                                    ]
-                                  : id === "highlight"
-                                    ? [
-                                        { label: "Fine", value: 12 },
-                                        { label: "Chisel", value: 16 },
-                                        { label: "Broad", value: 24 },
-                                      ]
-                                    : [
-                                        { label: "Fine", value: 1.5 },
-                                        { label: "Med", value: 2.5 },
-                                        { label: "Bold", value: 4 },
-                                      ]
-                                ).map((preset) => {
-                                  const current =
-                                    id === "eraser"
-                                      ? (toolSettings.eraserRadius || 24)
-                                      : id === "highlight"
-                                        ? toolSettings.highlightWidth
-                                        : toolSettings.penWidth
-                                  const selected = current === preset.value
-                                  return (
-                                    <button
-                                      key={preset.value}
-                                      type="button"
-                                      onClick={() =>
-                                        setToolSettings(
-                                          id === "eraser"
-                                            ? { eraserRadius: preset.value }
-                                            : id === "highlight"
-                                              ? { highlightWidth: preset.value }
-                                              : { penWidth: preset.value },
-                                        )
-                                      }
-                                      className={`flex-1 rounded-md px-1.5 py-1 text-[10px] font-medium transition-colors ${
-                                        selected
-                                          ? "bg-primary text-primary-foreground"
-                                          : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                                      }`}
-                                    >
-                                      {preset.label}
-                                    </button>
-                                  )
-                                })}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* View — layout & fit options */}
-            <div className="relative">
-              <ToolBtn
-                data-menu-trigger="view"
-                onClick={toggleViewMenu}
-                title="View layout"
-                active={showViewMenu}
-              >
-                {viewMode === "two-page" ||
-                viewMode === "two-page-continuous" ? (
-                  <GridIcon size={16} />
-                ) : viewMode === "continuous" ? (
-                  <svg
-                    width={16}
-                    height={16}
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={1.6}
-                    strokeLinecap="round"
-                  >
-                    <line x1="3" y1="6" x2="21" y2="6" />
-                    <line x1="3" y1="12" x2="21" y2="12" />
-                    <line x1="3" y1="18" x2="21" y2="18" />
-                  </svg>
-                ) : (
-                  <ListIcon size={16} />
-                )}
-              </ToolBtn>
-
-              {showViewMenu && (
-                <div
-                  data-menu-container="view"
-                  className="absolute top-full right-0 mt-1.5 bg-card border border-border rounded-lg shadow-xl py-1.5 w-48 z-50 dropdown-in"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <p className="text-[9px] font-semibold text-muted-foreground uppercase tracking-wider px-3 pt-1 pb-1.5">
-                    Layout
-                  </p>
-                  {([
-                    ["single", "Single page", `${MOD_LABEL}+1`],
-                    ["two-page", "Two pages", `${MOD_LABEL}+2`],
-                    ["continuous", "Continuous", `${MOD_LABEL}+3`],
-                    ["two-page-continuous", "Two-page continuous", `${MOD_LABEL}+4`],
-                  ] as const).map(([id, label, sc]) => (
-                    <button
-                      key={id}
-                      onClick={() => {
-                        setViewMode(id)
-                        setShowViewMenu(false)
-                      }}
-                      className={`w-full text-left px-3 py-1.5 text-[11px] flex items-center justify-between transition-colors ${
-                        viewMode === id
-                          ? "text-primary bg-primary/8 font-medium"
-                          : "text-foreground hover:bg-muted"
-                      }`}
-                    >
-                      <span>{label}</span>
-                      <kbd className="text-[10px] text-muted-foreground font-mono">
-                        {sc}
-                      </kbd>
-                    </button>
-                  ))}
-                  <div className="border-t border-border/60 my-1.5" />
-                  <p className="text-[9px] font-semibold text-muted-foreground uppercase tracking-wider px-3 pb-1.5">
-                    Fit
-                  </p>
-                  {[
-                    { label: "Fit page", v: "page" },
-                    { label: "Fit width", v: "width" },
-                    { label: "Actual size", v: "actual" },
-                  ].map((p) => (
-                    <button
-                      key={p.label}
-                      onClick={() => {
-                        void handleFit(p.v as any)
-                        setShowViewMenu(false)
-                      }}
-                      className={`w-full text-left px-3 py-1.5 text-[11px] transition-colors ${
-                        (p.v === "actual" && zoom === 100) || fitMode === p.v
-                          ? "text-primary bg-primary/8 font-medium"
-                          : "text-foreground hover:bg-muted"
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                  <div className="border-t border-border/60 my-1.5" />
-                  <div className="flex items-center gap-0.5 px-2 pb-1">
-                    <button
-                      onClick={zoomOut}
-                      title={`Zoom out (${MOD_LABEL}+−)`}
-                      className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                    >
-                      <ZoomOutIcon size={12} />
-                    </button>
-                    <button
-                      onClick={toggleZoomMenu}
-                      className="flex-1 text-center py-1 text-[11px] font-mono text-muted-foreground hover:text-foreground hover:bg-muted rounded transition-colors relative"
-                    >
-                      {zoom}%
-                      {showZoomMenu && (
-                        <div
-                          data-menu-container="zoom"
-                          className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 w-28 bg-card border border-border rounded shadow-lg py-1 z-50 dropdown-up"
-                        >
-                          {ZOOM_PRESETS.map((z) => (
-                            <button
-                              key={z}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                setZoom(z)
-                                setShowZoomMenu(false)
-                                setShowViewMenu(false)
-                              }}
-                              className={`w-full text-left px-3 py-1 text-[11px] font-mono transition-colors ${
-                                zoom === z
-                                  ? "text-primary bg-primary/8"
-                                  : "text-foreground hover:bg-muted"
-                              }`}
-                            >
-                              {z}%
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </button>
-                    <button
-                      onClick={zoomIn}
-                      title={`Zoom in (${MOD_LABEL}++)`}
-                      className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-                    >
-                      <ZoomInIcon size={12} />
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Bookmark */}
-            <ToolBtn
-              onClick={toggleBookmark}
-              title={isBookmarked ? "Remove bookmark (B)" : "Bookmark page (B)"}
-              active={isBookmarked}
-            >
-              <BookmarkIcon size={16} filled={isBookmarked} />
-            </ToolBtn>
-
-            <div className="h-4 w-px bg-border mx-0.5 shrink-0" />
-
-            {/* Pro Reader Mode (F) */}
-            <ToolBtn
-              onClick={toggleProReaderMode}
-              title={
-                isProReaderMode
-                  ? "Exit Pro Reader Mode (F / Esc)"
-                  : "Pro Reader Mode (F)"
-              }
-              active={isProReaderMode}
-            >
-              {isProReaderMode ? (
-                <MinimizeIcon size={16} />
-              ) : (
-                <MaximizeIcon size={16} />
-              )}
-            </ToolBtn>
-
-            {/* More */}
-            <div className="relative">
-              <ToolBtn
-                data-menu-trigger="more"
-                onClick={toggleMoreMenu}
-                title="More options"
-                active={showMore}
-              >
-                <MoreHorizontalIcon size={16} />
-              </ToolBtn>
-              {showMore && (
-                <div
-                  data-menu-container="more"
-                  className="absolute top-full right-0 mt-1 w-48 bg-card border border-border rounded shadow-lg py-1 z-50 dropdown-in"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {[
-                    "Open PDF",
-                    ...(doc.inLibrary === false ? ["Add to Library"] : []),
-                    isProReaderMode
-                      ? "Exit Pro Reader Mode (F)"
-                      : "Pro Reader Mode (F)",
-                    "—",
-                    "Export annotated copy…",
-                    "Print…",
-                    "—",
-                    "Document information",
-                    "Keyboard shortcuts",
-                  ].map((item, idx) =>
-                    item === "—" ? (
-                      <div
-                        key={`sep-${idx}`}
-                        className="h-px bg-border my-1 mx-2"
-                      />
-                    ) : (
-                      <button
-                        key={item}
-                        onClick={() => {
-                          setShowMore(false)
-                          if (item === "Open PDF") {
-                            void handleOpenAnotherPdf()
-                          } else if (item === "Add to Library") {
-                            void handleAddCurrentToLibrary()
-                          } else if (
-                            item.startsWith("Pro Reader Mode") ||
-                            item.startsWith("Exit Pro Reader Mode")
-                          ) {
-                            toggleProReaderMode()
-                          } else if (item === "Export annotated copy…") {
-                            void handleExportAnnotated()
-                          } else if (item === "Print…") {
-                            setShowPrintPreview(true)
-                          } else if (item === "Document information") {
-                            setShowDocInfo(true)
-                          } else if (item === "Keyboard shortcuts") {
-                            setShowPalette(true)
-                            setPaletteQuery("")
-                          }
-                        }}
-                        className="w-full text-left px-3 py-1.5 text-[11px] text-foreground hover:bg-muted transition-colors"
-                      >
-                        {item}
-                      </button>
-                    ),
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      </header>
+      {isUnifiedSplitHeader
+        ? splitViewConfig?.isFocusedPane && splitToolbarHost
+          ? createPortal(topChrome, splitToolbarHost)
+          : null
+        : topChrome}
 
       {/* ── BODY ─────────────────────────────────────────────── */}
       <div
@@ -3149,75 +1765,98 @@ export default function PdfReader({
         style={{ touchAction: "pan-x pan-y" }}
       >
         {docLoadError ? (
-          <div className="flex-1 flex flex-col items-center justify-center">
-            <div className="text-red-500 mb-2 font-medium">
-              Failed to load PDF
+          docLoadError === "PASSWORD_PROTECTED" || passwordRequired ? (
+            <PasswordPromptOverlay
+              docName={doc.name}
+              passwordInput={passwordInput}
+              setPasswordInput={setPasswordInput}
+              showPassword={showPassword}
+              setShowPassword={setShowPassword}
+              passwordError={passwordError}
+              setPasswordError={setPasswordError}
+              isUnlocking={isUnlocking}
+              isSplitPane={isSplitPane}
+              onBackToLibrary={handleBackToLibrary}
+              onSubmit={handleUnlockSubmit}
+            />
+          ) : (
+            <div className="flex-1 flex flex-col items-center justify-center p-6">
+              <div className="text-red-500 [.light_&]:text-red-600 mb-2 font-medium text-sm">
+                Failed to load PDF
+              </div>
+              <div className="text-muted-foreground text-xs max-w-md text-center">
+                {docLoadError}
+              </div>
             </div>
-            <div className="text-muted-foreground text-sm max-w-md text-center">
-              {docLoadError}
-            </div>
-          </div>
+          )
         ) : !isDocReady || zoom === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center animate-pulse">
-            <div className="text-muted-foreground text-sm">
-              Loading document...
+          <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6">
+            <div className="w-[340px] max-w-[70%] aspect-[595/842] rounded-lg border border-border/50 shadow-sm page-skeleton" />
+            <div className="text-muted-foreground text-xs tracking-wide">
+              Loading document…
             </div>
           </div>
         ) : (
           <>
-            {/* Left panel — Pages / Bookmarks / Outline */}
+            {/* Left panel — Resizable Pages & Bookmarks */}
             <div
-              className="absolute left-0 bottom-0 z-20 flex flex-col bg-card border-r border-border shadow-xl overflow-hidden transition-all duration-250 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              data-reader-sidebar="true"
+              className={`absolute left-0 bottom-0 z-20 flex flex-col bg-card/85 backdrop-blur-md border-r border-border/80 shadow-xl overflow-visible ${
+                isResizingSidebar
+                  ? ""
+                  : "transition-[transform,opacity] duration-220 ease-[var(--ease-out)]"
+              }`}
               style={{
-                // The document toolbar is an overlay at top-8 with h-10. Without this
-                // offset it covers the panel's own Pages/Bookmarks row, so the panel slid
-                // up underneath the toolbar and its header disappeared.
-                top: top.visible ? 40 : 0,
-                width: showThumbs ? 224 : 0,
-                minWidth: 0,
+                top: isProReaderMode && top.visible ? 44 : 0,
+                width: readerSidebarWidth,
                 opacity: showThumbs ? 1 : 0,
-                transform: showThumbs ? "translateX(0)" : "translateX(-8px)",
+                transform: showThumbs ? "translateX(0)" : "translateX(-100%)",
                 pointerEvents: showThumbs ? "auto" : "none",
               }}
             >
               {showThumbs && (
-                <div className="w-56 h-full flex flex-col shrink-0">
-                  <div className="flex items-center border-b border-border shrink-0 px-1">
-                    <button
-                      onClick={() => setThumbsTab("pages")}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-medium transition-all duration-200 border-b-2 ${
-                        thumbsTab === "pages"
-                          ? "border-primary text-primary"
-                          : "border-transparent text-muted-foreground hover:text-foreground"
-                      }`}
+                <div className="w-full h-full flex flex-col shrink-0 overflow-hidden">
+                  <div
+                    data-sidebar-header="true"
+                    className="px-2 py-2 flex items-center gap-1 border-b border-border/75 shrink-0"
+                  >
+                    <div
+                      role="tablist"
+                      aria-label="Sidebar panel"
+                      className="flex-1 min-w-0 flex items-center bg-secondary/70 p-0.5 rounded-lg border border-border/50"
                     >
-                      <LayersIcon size={11} /> Pages
-                    </button>
-                    {(outlineItems.length > 0 || thumbsTab === "outline") && (
                       <button
-                        onClick={() => setThumbsTab("outline")}
-                        className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-medium transition-all duration-200 border-b-2 ${
-                          thumbsTab === "outline"
-                            ? "border-primary text-primary"
-                            : "border-transparent text-muted-foreground hover:text-foreground"
+                        type="button"
+                        role="tab"
+                        aria-selected={thumbsTab === "pages"}
+                        onClick={() => setThumbsTab("pages")}
+                        className={`flex-auto py-1 px-1.5 text-[11px] text-center whitespace-nowrap rounded-md transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-micro)] ${
+                          thumbsTab === "pages"
+                            ? "bg-card text-foreground shadow-xs font-medium"
+                            : "text-muted-foreground hover:text-foreground"
                         }`}
                       >
-                        <ListIcon size={11} /> Outline
+                        Pages
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={thumbsTab === "bookmarks"}
+                        onClick={() => setThumbsTab("bookmarks")}
+                        className={`flex-auto py-1 px-1.5 text-[11px] text-center whitespace-nowrap rounded-md transition-[background-color,color,box-shadow] duration-150 ease-[var(--ease-micro)] ${
+                          thumbsTab === "bookmarks"
+                            ? "bg-card text-foreground shadow-xs font-medium"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Bookmarks
+                      </button>
+                    </div>
                     <button
-                      onClick={() => setThumbsTab("bookmarks")}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 text-[11px] font-medium transition-all duration-200 border-b-2 ${
-                        thumbsTab === "bookmarks"
-                          ? "border-primary text-primary"
-                          : "border-transparent text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      <BookmarkIcon size={11} /> Bookmarks
-                    </button>
-                    <button
+                      type="button"
                       onClick={() => setShowThumbs(false)}
-                      className="p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0 transition-colors"
+                      aria-label="Close sidebar"
+                      className="w-6 h-6 flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 shrink-0 transition-colors"
                       title="Close sidebar"
                     >
                       <XIcon size={12} />
@@ -3233,42 +1872,14 @@ export default function PdfReader({
                         numPages={actualNumPages}
                         activePage={page}
                         rotation={rotation}
+                        sidebarWidth={readerSidebarWidth}
                         onNavigate={jumpPage}
                       />
-                    ) : thumbsTab === "outline" ? (
-                      <div className="flex-1 w-full overflow-y-auto custom-scrollbar p-2">
-                        {outlineItems.length > 0 ? (
-                          <div className="space-y-0.5">
-                            {outlineItems.map((item, idx) => (
-                              <button
-                                key={`${item.page}-${idx}`}
-                                onClick={() => jumpPage(item.page)}
-                                style={{
-                                  paddingLeft: `${8 + Math.min(item.level, 4) * 10}px`,
-                                }}
-                                className={`w-full flex items-center justify-between gap-2 pr-2 py-1.5 rounded-md text-left text-[11px] transition-all duration-150 ${
-                                  page === item.page
-                                    ? "bg-primary/12 text-primary font-medium"
-                                    : "text-foreground hover:bg-muted/70"
-                                }`}
-                              >
-                                <span className="truncate">
-                                  {item.title || `Section ${idx + 1}`}
-                                </span>
-                                <span className="text-[10px] font-mono text-muted-foreground shrink-0">
-                                  {item.page}
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        ) : (
-                          <div className="p-6 text-center text-[11px] text-muted-foreground">
-                            No document outline available
-                          </div>
-                        )}
-                      </div>
                     ) : (
-                      <div className="flex-1 w-full overflow-y-auto overflow-x-hidden custom-scrollbar py-2">
+                      <div
+                        style={{ scrollbarGutter: "stable" }}
+                        className="flex-1 w-full overflow-y-auto overflow-x-hidden overscroll-contain py-2"
+                      >
                         {sortedBookmarks.length > 0 ? (
                           <div className="space-y-3">
                             {sortedBookmarks.map((b) => (
@@ -3281,9 +1892,13 @@ export default function PdfReader({
                                   index={b.page - 1}
                                   active={page === b.page}
                                   rotation={rotation}
+                                  maxWidth={bookmarkThumbWidth}
                                   onClick={() => jumpPage(b.page)}
                                 />
-                                <div className="w-[140px] mx-auto flex items-center justify-between mt-0.5 px-0.5">
+                                <div
+                                  style={{ width: bookmarkThumbWidth }}
+                                  className="mx-auto flex items-center justify-between mt-0.5 px-0.5"
+                                >
                                   <span className="text-[11px] font-medium text-foreground/90 truncate">
                                     {b.label}
                                   </span>
@@ -3296,7 +1911,7 @@ export default function PdfReader({
                                         ),
                                       })
                                     }}
-                                    className="text-[10px] text-red-500/80 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                                    className="text-[11px] text-red-500/80 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
                                   >
                                     Remove
                                   </button>
@@ -3305,7 +1920,7 @@ export default function PdfReader({
                             ))}
                           </div>
                         ) : (
-                          <div className="p-6 text-center text-[11px] text-muted-foreground">
+                          <div className="p-4 text-center text-[11px] text-muted-foreground">
                             No bookmarks saved yet
                           </div>
                         )}
@@ -3314,19 +1929,47 @@ export default function PdfReader({
                   </div>
                 </div>
               )}
+              {showThumbs && (
+                <div
+                  data-sidebar-resize-handle="true"
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label="Resize sidebar"
+                  aria-valuemin={MIN_READER_SIDEBAR_WIDTH}
+                  aria-valuemax={MAX_READER_SIDEBAR_WIDTH}
+                  aria-valuenow={readerSidebarWidth}
+                  title="Drag to resize · Double-click to reset"
+                  onPointerDown={startSidebarResize}
+                  onDoubleClick={() =>
+                    setReaderSidebarWidth(DEFAULT_READER_SIDEBAR_WIDTH)
+                  }
+                  className={`absolute top-0 bottom-0 -right-1 w-2 z-30 cursor-col-resize group flex justify-center`}
+                >
+                  <div
+                    className={`w-[2px] h-full transition-colors duration-150 ${
+                      isResizingSidebar
+                        ? "bg-primary/70"
+                        : "bg-transparent group-hover:bg-primary/45"
+                    }`}
+                  />
+                </div>
+              )}
             </div>
 
             {/* ── PDF CANVAS ──────────────────────────────────────── */}
             <div
               ref={canvasContainerRef}
+              data-reader-viewport="true"
               className={`flex-1 min-w-0 min-h-0 relative ${
                 viewMode.includes("continuous")
                   ? "overflow-hidden"
                   : "overflow-auto"
-              } ${isFullscreen ? "no-scrollbar" : ""}`}
+              }`}
               style={{
                 marginLeft: panelW,
-                transition: "margin-left 250ms cubic-bezier(0.22, 1, 0.36, 1)",
+                transition: isResizingSidebar
+                  ? "none"
+                  : "margin-left 220ms var(--ease-out)",
               }}
               onClick={() => {
                 closeAllMenus()
@@ -3351,6 +1994,12 @@ export default function PdfReader({
                     activeSelection={textSelection}
                     fitMode={fitMode}
                     isFullscreen={isProReaderMode || isFullscreen}
+                    onNavigateToPage={navigateWithHistory}
+                    onNotice={onNotice}
+                    formDraftValues={currentDocFormDrafts}
+                    onFormFieldChange={handleFormFieldChange}
+                    onFormFieldsDetected={handleFormFieldsDetected}
+                    onInspectSignatures={handleInspectSignatures}
                   />
                 </div>
               ) : (
@@ -3367,10 +2016,10 @@ export default function PdfReader({
                   {viewMode === "two-page" ? (
                     <div
                       ref={previewWrapperRef}
-                      key={`two-${doc.id}-${page}`}
+                      key={`two-${doc.id}`}
                       className="w-fit h-fit shrink-0 flex items-center justify-center p-0"
                     >
-                  <div className="flex gap-4 page-fade">
+                  <div className="flex gap-4">
                     <PageCard
                       docId={doc.id}
                       index={page - 1}
@@ -3384,6 +2033,12 @@ export default function PdfReader({
                       }
                       searchMatches={searchMatches}
                       activeMatch={activeMatch}
+                      onNavigateToPage={navigateWithHistory}
+                      onNotice={onNotice}
+                      formDraftValues={currentDocFormDrafts}
+                      onFormFieldChange={handleFormFieldChange}
+                      onFormFieldsDetected={handleFormFieldsDetected}
+                      onInspectSignatures={handleInspectSignatures}
                     />
                     {page < actualNumPages ? (
                       <PageCard
@@ -3401,6 +2056,12 @@ export default function PdfReader({
                         }
                         searchMatches={searchMatches}
                         activeMatch={activeMatch}
+                        onNavigateToPage={navigateWithHistory}
+                        onNotice={onNotice}
+                        formDraftValues={currentDocFormDrafts}
+                        onFormFieldChange={handleFormFieldChange}
+                        onFormFieldsDetected={handleFormFieldsDetected}
+                        onInspectSignatures={handleInspectSignatures}
                       />
                     ) : (
                       <div
@@ -3413,10 +2074,10 @@ export default function PdfReader({
                   ) : (
                     <div
                       ref={previewWrapperRef}
-                      key={`single-${doc.id}-${page}`}
+                      key={`single-${doc.id}`}
                       className="w-fit h-fit shrink-0 flex items-center justify-center p-0"
                     >
-                      <div className="page-fade">
+                      <div>
                         <PageCard
                           docId={doc.id}
                           index={page - 1}
@@ -3430,6 +2091,12 @@ export default function PdfReader({
                           }
                           searchMatches={searchMatches}
                           activeMatch={activeMatch}
+                          onNavigateToPage={navigateWithHistory}
+                          onNotice={onNotice}
+                          formDraftValues={currentDocFormDrafts}
+                          onFormFieldChange={handleFormFieldChange}
+                          onFormFieldsDetected={handleFormFieldsDetected}
+                          onInspectSignatures={handleInspectSignatures}
                         />
                       </div>
                     </div>
@@ -3448,7 +2115,7 @@ export default function PdfReader({
                   left: selectionAnchor.x,
                   top: selectionAnchor.y,
                 }}
-                className={`absolute z-30 flex items-center gap-1 rounded-2xl border border-white/10 dark:border-white/10 bg-card/95 px-2 py-1.5 shadow-[0_16px_36px_-6px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.08)] backdrop-blur-xl select-none ${
+                className={`absolute z-30 flex items-center gap-1 rounded-[10px] border border-border bg-card/95 px-2 py-1.5 shadow-[0_14px_32px_-8px_rgba(0,0,0,0.45)] [.light_&]:shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] backdrop-blur-xl select-none ${
                   selectionAnchor.placement === "above"
                     ? "selection-popover-above"
                     : "selection-popover-below"
@@ -3476,21 +2143,21 @@ export default function PdfReader({
                         clearSelection()
                       }}
                       title="Copy selected text (Ctrl+C)"
-                      className="flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-[11.5px] font-medium text-foreground/90 hover:text-foreground hover:bg-white/10 dark:hover:bg-white/10 active:scale-95 transition-all"
+                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium text-foreground/90 hover:text-foreground hover:bg-muted transition-colors"
                     >
                       <CopyIcon size={12} className="text-muted-foreground" />
                       <span>Copy</span>
                     </button>
 
-                    <div className="mx-0.5 h-3.5 w-px bg-white/10 dark:bg-white/10" />
+                    <div className="mx-0.5 h-3.5 w-px bg-border" />
                   </>
                 )}
 
-                <div className="flex items-center gap-1 rounded-xl px-1.5 py-0.5 hover:bg-white/10 dark:hover:bg-white/10 transition-colors">
+                <div className="flex items-center gap-1 rounded-md px-1.5 py-0.5 hover:bg-muted transition-colors">
                   <button
                     onClick={() => createSelectionAnnotation("highlight")}
                     title="Highlight selection"
-                    className="flex items-center gap-1.5 px-1 py-0.5 text-[11.5px] font-medium text-foreground/90 hover:text-foreground active:scale-95 transition-all"
+                    className="flex items-center gap-1.5 px-1 py-0.5 text-[12px] font-medium text-foreground/90 hover:text-foreground transition-colors"
                   >
                     <HighlighterIcon
                       size={12}
@@ -3522,14 +2189,14 @@ export default function PdfReader({
                   </div>
                 </div>
 
-                <div className="mx-0.5 h-3.5 w-px bg-white/10 dark:bg-white/10" />
+                <div className="mx-0.5 h-3.5 w-px bg-border" />
 
                 <button
                   onClick={() => createSelectionAnnotation("underline")}
                   title="Underline selection"
-                  className="flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11.5px] font-medium text-foreground/90 hover:text-foreground hover:bg-white/10 dark:hover:bg-white/10 active:scale-95 transition-all"
+                  className="flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium text-foreground/90 hover:text-foreground hover:bg-muted transition-colors"
                 >
-                  <span className="underline decoration-blue-400 decoration-2 underline-offset-2 font-semibold">
+                  <span className="underline decoration-blue-500 decoration-2 underline-offset-2 font-semibold">
                     U
                   </span>
                   <span>Underline</span>
@@ -3538,9 +2205,9 @@ export default function PdfReader({
                 <button
                   onClick={() => createSelectionAnnotation("strikethrough")}
                   title="Strikethrough selection"
-                  className="flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11.5px] font-medium text-foreground/90 hover:text-foreground hover:bg-white/10 dark:hover:bg-white/10 active:scale-95 transition-all"
+                  className="flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium text-foreground/90 hover:text-foreground hover:bg-muted transition-colors"
                 >
-                  <span className="line-through decoration-rose-400 decoration-2 font-semibold">
+                  <span className="line-through decoration-rose-500 decoration-2 font-semibold">
                     S
                   </span>
                   <span>Strike</span>
@@ -3549,11 +2216,31 @@ export default function PdfReader({
                 <button
                   onClick={() => createSelectionAnnotation("note")}
                   title="Attach note to selection"
-                  className="flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11.5px] font-medium text-foreground/90 hover:text-foreground hover:bg-white/10 dark:hover:bg-white/10 active:scale-95 transition-all"
+                  className="flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-medium text-foreground/90 hover:text-foreground hover:bg-muted transition-colors"
                 >
                   <StickyNoteIcon size={12} className="text-muted-foreground" />
                   <span>Note</span>
                 </button>
+
+                {isTauriContext() && (
+                  <>
+                    <div className="mx-0.5 h-3.5 w-px bg-border" />
+                    <button
+                      onClick={() => void handleReReadSelectionOcr()}
+                      disabled={isReReadingOcr}
+                      title="Re-read selected region with high-resolution OCR"
+                      className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] font-medium text-foreground/90 hover:text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+                    >
+                      <RotateCwIcon
+                        size={12}
+                        className={`text-muted-foreground ${
+                          isReReadingOcr ? "animate-spin" : ""
+                        }`}
+                      />
+                      <span>Re-read OCR</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </>
@@ -3561,169 +2248,209 @@ export default function PdfReader({
       </div>
 
       {/* ── BOTTOM CONTROL BAR: Undo/Redo | Rotate | Page nav ─── */}
-      <div
-        className="absolute z-20 bottom-5 flex justify-center"
-        style={{
-          left: panelW,
-          right: 0,
-          pointerEvents: "none",
-          transition: "left 200ms cubic-bezier(0.16, 1, 0.3, 1)",
-        }}
-      >
-        <div
-          {...bottom.surfaceProps}
-          className={`flex items-center gap-0.5 bg-card/95 backdrop-blur-md border border-border rounded-xl px-1.5 py-1.5 shadow-lg transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-            bottom.visible
-              ? "opacity-100 translate-y-0 scale-100"
-              : "opacity-0 translate-y-3 scale-95"
-          }`}
-          style={{ pointerEvents: bottom.visible ? "auto" : "none" }}
-        >
-          {/* Undo */}
-          <button
-            onClick={() => {
-              if (doc?.id) undoAnnotations(doc.id)
-            }}
-            title={`Undo (${MOD_LABEL}+Z)`}
-            className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <svg
-              width={15}
-              height={15}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M3 7v6h6" />
-              <path d="M3 13A9 9 0 1 0 5.6 6" />
-            </svg>
-          </button>
-          {/* Redo */}
-          <button
-            onClick={() => {
-              if (doc?.id) redoAnnotations(doc.id)
-            }}
-            title={`Redo (${MOD_LABEL}+${SHIFT_LABEL}+Z)`}
-            className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <svg
-              width={15}
-              height={15}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.5}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M21 7v6h-6" />
-              <path d="M21 13A9 9 0 1 1 18.4 6" />
-            </svg>
-          </button>
-
-          <div className="h-4 w-px bg-border mx-1 shrink-0" />
-
-          {/* Rotate */}
-          <button
-            onClick={rotate}
-            title={`Rotate clockwise${
-              rotation !== 0 ? ` (${rotation}°)` : ""
-            } (R)`}
-            className={`p-1.5 rounded transition-colors ${
-              rotation !== 0
-                ? "text-primary hover:bg-primary/10"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted"
-            }`}
-          >
-            <RefreshIcon size={15} />
-          </button>
-
-          <div className="h-4 w-px bg-border mx-1 shrink-0" />
-
-          {/* Page navigation */}
-          <button
-            onClick={prevPage}
-            disabled={page <= 1}
-            className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-25"
-          >
-            <ChevronLeftIcon size={14} />
-          </button>
-
-          <div className="flex items-center gap-1 px-1">
-            {viewMode === "two-page" && page < (actualNumPages || 1) ? (
-              <span className="text-[12px] font-mono text-foreground tabular-nums">
-                {page}–{page + 1}
-              </span>
-            ) : (
-              <input
-                ref={pageInputRef}
-                value={pageInput}
-                onChange={(e) => setPageInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    jumpPage(parseInt(pageInput) || 1)
-                    ;(e.target as HTMLInputElement).blur()
-                  }
-                }}
-                onFocus={(e) => e.target.select()}
-                onBlur={() => jumpPage(parseInt(pageInput) || page)}
-                className="w-8 text-center text-[12px] font-mono bg-transparent border-b border-border/60 text-foreground outline-none focus:outline-none focus-visible:outline-none focus:border-primary transition-colors"
-              />
-            )}
-            <span className="text-[12px] text-muted-foreground font-mono">
-              / {actualNumPages}
-            </span>
-          </div>
-
-          <button
-            onClick={nextPage}
-            disabled={page >= actualNumPages}
-            className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:opacity-25"
-          >
-            <ChevronRightIcon size={14} />
-          </button>
-
-          <div className="h-4 w-px bg-border mx-1 shrink-0" />
-
-          {/* Zoom controls */}
-          <button
-            onClick={zoomOut}
-            title={`Zoom out (${MOD_LABEL}+−)`}
-            className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <ZoomOutIcon size={14} />
-          </button>
-
-          <span className="w-10 text-center py-1 text-[11px] font-mono text-muted-foreground">
-            {zoom}%
-          </span>
-
-          <button
-            onClick={zoomIn}
-            title={`Zoom in (${MOD_LABEL}++)`}
-            className="p-1.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <ZoomInIcon size={14} />
-          </button>
-        </div>
-      </div>
-
-      {/* ── PRO READER FLOATING TOOL CAPSULE (Docked at bottom out of the way) ── */}
+      {isDocInteractive && (
+        <ReaderBottomBar
+          panelW={panelW}
+          bottomVisible={bottom.visible}
+          bottomSurfaceProps={bottom.surfaceProps}
+          docId={doc.id}
+          canUndo={canUndo}
+          canRedo={canRedo}
+          onUndo={undoAnnotations}
+          onRedo={redoAnnotations}
+          rotation={rotation}
+          onRotate={rotate}
+          viewMode={viewMode}
+          page={page}
+          actualNumPages={actualNumPages}
+          pageInput={pageInput}
+          pageInputRef={pageInputRef}
+          onPageInputChange={setPageInput}
+          onJumpPage={jumpPage}
+          onPrevPage={prevPage}
+          onNextPage={nextPage}
+          zoom={zoom}
+          onZoomIn={zoomIn}
+          onZoomOut={zoomOut}
+        />
+      )}
 
       {/* ── DOCUMENT INFO MODAL ──────────────────────────────── */}
+      {showSignatureModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[3px] px-4 backdrop-fade"
+          onClick={() => setShowSignatureModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Digital Signatures"
+            className="w-full max-w-md h-[460px] max-h-[82vh] rounded-xl border border-border bg-card shadow-2xl overflow-hidden modal-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Suspense fallback={null}>
+              <InspectorDrawer
+                docId={doc.id}
+                currentPage={page}
+                onJumpToPage={(p) => {
+                  setShowSignatureModal(false)
+                  navigateWithHistory(p)
+                }}
+                initialTab="signatures"
+                signaturesOnly={true}
+                onClose={() => setShowSignatureModal(false)}
+              />
+            </Suspense>
+          </div>
+        </div>
+      )}
+
       {showPrintPreview && (
-        <PrintPreview
-          docId={doc.id}
-          docName={doc.name}
-          pageCount={Math.max(1, actualNumPages)}
-          currentPage={page}
-          renderPreview={renderPrintPreview}
-          onClose={() => setShowPrintPreview(false)}
-          onPrint={handlePrint}
-        />
+        <Suspense fallback={null}>
+          <PrintPreview
+            docId={doc.id}
+            docName={doc.name}
+            pageCount={Math.max(1, actualNumPages)}
+            currentPage={page}
+            renderPreview={renderPrintPreview}
+            onClose={() => setShowPrintPreview(false)}
+            onPrint={handlePrint}
+          />
+        </Suspense>
+      )}
+
+      {showOrganizer && (
+        <Suspense fallback={null}>
+          <PageOrganizerModal
+            doc={doc}
+            numPages={Math.max(1, actualNumPages)}
+            currentRotation={rotation}
+            onClose={() => setShowOrganizer(false)}
+            onNotice={onNotice}
+            onOpenOutputDoc={async (path) => {
+              await openOutputFileInReader(path)
+            }}
+            onReplacedCurrentDoc={async (newNumPages, mapping) => {
+              await db.remapAnnotationsAfterOrganize(doc.id, mapping)
+              await loadAnnotations(doc.id)
+              setActualNumPages(newNumPages)
+              if (page > newNumPages) {
+                handleNavigation(Math.max(1, newNumPages))
+              }
+              setReloadSeq((s) => s + 1)
+            }}
+          />
+        </Suspense>
+      )}
+
+      {showSaveFormModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[3px] px-4 backdrop-fade"
+          onClick={() => {
+            setShowSaveFormModal(false)
+            setConfirmOverwriteForm(false)
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Save PDF Form"
+            className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl modal-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <FormFieldIcon size={15} className="text-primary" />
+                <h2 className="text-sm font-semibold text-foreground">
+                  Save Filled Form
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSaveFormModal(false)
+                  setConfirmOverwriteForm(false)
+                }}
+                className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted"
+              >
+                <XIcon size={13} />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed mb-4">
+              {currentDocFormUpdates.length > 0
+                ? `${currentDocFormUpdates.length} edited form field${currentDocFormUpdates.length === 1 ? "" : "s"} queued. Choose how to save this document cleanly without risking data loss.`
+                : "No unsaved field edits yet. You can still export a copy or flatten existing form values into static page content."}
+            </p>
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={isSavingForm}
+                onClick={() => void handleSaveForm("copy")}
+                className="w-full flex items-center justify-between rounded-lg border border-primary/35 bg-primary/10 px-3.5 py-2.5 text-left hover:bg-primary/15 disabled:opacity-50 transition-colors"
+              >
+                <div>
+                  <div className="text-xs font-semibold text-foreground">
+                    Save Filled Copy… (Recommended)
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Writes an editable new PDF copy, keeping the original untouched
+                  </div>
+                </div>
+                <CheckIcon size={14} className="text-primary shrink-0" />
+              </button>
+              <button
+                type="button"
+                disabled={isSavingForm}
+                onClick={() => void handleSaveForm("flattened")}
+                className="w-full flex items-center justify-between rounded-lg border border-border bg-[var(--surface-subtle)] px-3.5 py-2.5 text-left hover:bg-muted/70 disabled:opacity-50 transition-colors"
+              >
+                <div>
+                  <div className="text-xs font-medium text-foreground">
+                    Save Flattened Copy…
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Bakes field appearances permanently into the PDF pages
+                  </div>
+                </div>
+              </button>
+              <div className="pt-2 border-t border-border/70">
+                {!confirmOverwriteForm ? (
+                  <button
+                    type="button"
+                    disabled={isSavingForm}
+                    onClick={() => setConfirmOverwriteForm(true)}
+                    className="w-full rounded-lg border border-border px-3 py-2 text-xs font-medium text-muted-foreground hover:border-red-500/40 hover:text-red-500 [.light_&]:hover:text-red-600 transition-colors"
+                  >
+                    Overwrite Original File…
+                  </button>
+                ) : (
+                  <div className="rounded-lg border border-red-500/35 bg-red-500/10 p-3 space-y-2">
+                    <p className="text-[11px] font-medium text-red-500 [.light_&]:text-red-600">
+                      This will atomically replace the original file on disk. Are you sure?
+                    </p>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmOverwriteForm(false)}
+                        className="rounded-md border border-border bg-card px-2.5 py-1 text-[11px] text-foreground hover:bg-muted"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSavingForm}
+                        onClick={() => void handleSaveForm("overwrite")}
+                        className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {isSavingForm ? "Overwriting…" : "Confirm Overwrite"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {showDocInfo && (
@@ -3809,11 +2536,11 @@ export default function PdfReader({
                 placeholder="Search commands or enter a page number…"
                 className="flex-1 text-[13px] bg-transparent text-foreground placeholder:text-muted-foreground outline-none focus:outline-none focus-visible:outline-none"
               />
-              <kbd className="text-[10px] text-muted-foreground bg-muted border border-border rounded px-1.5 py-0.5">
+              <kbd className="text-[11px] text-muted-foreground bg-muted border border-border rounded px-1.5 py-0.5">
                 Esc
               </kbd>
             </div>
-            <div className="max-h-[360px] overflow-y-auto py-1.5">
+            <div className="max-h-[360px] overflow-y-auto overscroll-contain py-1.5">
               {paletteQuery.trim() ? (
                 filteredCmds.length === 0 ? (
                   <p className="text-[12px] text-muted-foreground text-center py-6">
@@ -3837,7 +2564,7 @@ export default function PdfReader({
                 groupedCmds &&
                 groupedCmds.map(({ cat, items }) => (
                   <div key={cat}>
-                    <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-4 pt-3 pb-1.5">
+                    <p className="text-[11px] font-medium text-muted-foreground/75 uppercase tracking-[0.07em] px-4 pt-3 pb-1.5">
                       {cat}
                     </p>
                     {items.map((cmd) => {
@@ -3860,7 +2587,7 @@ export default function PdfReader({
                 ))
               )}
             </div>
-            <div className="px-4 py-2 border-t border-border flex items-center gap-3 text-[10px] text-muted-foreground">
+            <div className="px-4 py-2 border-t border-border flex items-center gap-3 text-[11px] text-muted-foreground">
               <span>
                 <kbd className="bg-muted border border-border rounded px-1 py-0.5 font-mono">
                   ↑↓
@@ -3888,7 +2615,7 @@ export default function PdfReader({
       <div
         ref={pinchHudRef}
         aria-hidden="true"
-        className="pointer-events-none fixed left-1/2 top-24 z-50 -translate-x-1/2 rounded-full border border-white/15 bg-card/90 px-3.5 py-1 text-xs font-semibold tabular-nums text-foreground shadow-xl backdrop-blur-md transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] opacity-0 scale-95"
+        className={`pointer-events-none ${isSplitPane ? "absolute" : "fixed"} left-1/2 top-24 z-50 -translate-x-1/2 rounded-full border border-border bg-card/90 px-3.5 py-1 text-xs font-semibold tabular-nums text-foreground shadow-xl backdrop-blur-md transition-[opacity,transform] duration-150 ease-[var(--ease-out)] opacity-0 scale-95`}
       />
 
       {/* Resume toast */}
@@ -3908,8 +2635,6 @@ export default function PdfReader({
     </div>
   )
 }
-
-// ── PageCard ──────────────────────────────────────────────────
 
 // ── PaletteRow ────────────────────────────────────────────────
 
@@ -3936,7 +2661,7 @@ function PaletteRow({
       <span className="text-[12px] font-medium">{cmd.label}</span>
       {cmd.shortcut && (
         <kbd
-          className={`text-[10px] px-1.5 py-0.5 rounded border font-mono ${
+          className={`text-[11px] px-1.5 py-0.5 rounded border font-mono ${
             active
               ? "bg-primary/10 border-primary/20 text-primary"
               : "bg-muted border-border text-muted-foreground"
@@ -3945,41 +2670,6 @@ function PaletteRow({
           {cmd.shortcut}
         </kbd>
       )}
-    </button>
-  )
-}
-
-// ── ToolBtn ───────────────────────────────────────────────────
-
-function ToolBtn({
-  onClick,
-  title,
-  disabled,
-  active,
-  children,
-  ...rest
-}: {
-  onClick: () => void
-  title?: string
-  disabled?: boolean
-  active?: boolean
-  children: React.ReactNode
-} & React.ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      // Data attributes such as `data-menu-trigger` must reach the DOM: the reader's
-      // click-outside handling looks for them, and so do the UI tests.
-      {...rest}
-      className={`p-1.5 rounded-md transition-colors disabled:opacity-30 ${
-        active
-          ? "bg-primary/10 text-primary"
-          : "text-muted-foreground hover:text-foreground hover:bg-muted"
-      }`}
-    >
-      {children}
     </button>
   )
 }

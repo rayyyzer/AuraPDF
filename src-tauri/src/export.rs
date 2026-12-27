@@ -42,7 +42,7 @@ fn parse_color(value: &Option<String>, fallback: PdfColor) -> PdfColor {
 /// `values` is `[x, y, width, height]` in PDF space (origin bottom-left, y up).
 fn rect_from_values(values: &[f32; 4]) -> Option<PdfRect> {
     let [x, y, width, height] = *values;
-    if !(width > 0.0) || !(height > 0.0) {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }
     Some(PdfRect::new_from_values(y, x, y + height, x + width))
@@ -52,7 +52,7 @@ fn rect_from_values(values: &[f32; 4]) -> Option<PdfRect> {
 /// upper-left, upper-right, lower-left, lower-right.
 fn quad_from_rect(values: &[f32; 4]) -> Option<PdfQuadPoints> {
     let [x, y, width, height] = *values;
-    if !(width > 0.0) || !(height > 0.0) {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
         return None;
     }
     Some(PdfQuadPoints::new(
@@ -302,35 +302,49 @@ pub async fn pdf_export_annotated(
     source_path: String,
     destination: String,
     annotations: Vec<ExportAnnotation>,
+    doc_id: Option<String>,
 ) -> Result<usize, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if source_path.eq_ignore_ascii_case(&destination) {
+        let src_canonical = std::fs::canonicalize(&source_path)
+            .unwrap_or_else(|_| std::path::PathBuf::from(&source_path));
+        let source = crate::launch::normalize_windows_path_string(&src_canonical);
+        let dest_resolved = std::fs::canonicalize(&destination)
+            .unwrap_or_else(|_| std::path::PathBuf::from(&destination));
+        let clean_dest = crate::launch::normalize_windows_path_string(&dest_resolved);
+
+        if source.eq_ignore_ascii_case(&clean_dest) {
             return Err(
                 "Choose a different file name: the original document is never overwritten."
                     .to_string(),
             );
         }
 
-        let source =
-            crate::launch::normalize_windows_path_string(std::path::Path::new(&source_path));
         let pdfium = crate::pdf::pdfium_handle(&app)?;
+        let pw = doc_id
+            .as_deref()
+            .and_then(crate::pdf::get_document_password)
+            .or_else(|| crate::pdf::get_document_password(&source));
 
         // Load a private copy so the document open in the reader is untouched and repeated
         // exports always start from the original.
-        let mut document = pdfium.load_pdf_from_file(&source, None).or_else(|_| {
-            let bytes = std::fs::read(&source)
-                .map_err(|error| format!("could not read '{source}': {error}"))?;
-            pdfium
-                .load_pdf_from_byte_vec(bytes, None)
-                .map_err(|error| format!("could not open '{source}': {error:?}"))
-        })?;
+        let source_path_buf = std::path::PathBuf::from(&source);
+        let mut document =
+            crate::pdf::load_pdf_with_password(pdfium, &source_path_buf, pw.as_deref()).map_err(
+                |error| {
+                    crate::pdf::describe_open_error_with_password(
+                        &source_path_buf,
+                        &error,
+                        &error,
+                        pw.as_deref(),
+                    )
+                },
+            )?;
 
         let applied = apply_annotations(&mut document, &annotations)?;
-        document
-            .save_to_file(&destination)
-            .map_err(|error| format!("could not write '{destination}': {error:?}"))?;
+        let dest_path = std::path::PathBuf::from(&clean_dest);
+        crate::organize::atomic_save_verified_pdf(pdfium, document, &dest_path, pw.as_deref())?;
 
-        log::info!("[EXPORT] Wrote {applied} annotation(s) to {destination}");
+        log::info!("[EXPORT] Wrote {applied} annotation(s) to {clean_dest}");
         Ok(applied)
     })
     .await
@@ -350,9 +364,7 @@ mod tests {
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-            format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >>"
-            ),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> /Contents 4 0 R >>".to_string(),
             format!(
                 "<< /Length {} >>\nstream\n{}\nendstream",
                 content.len(),
@@ -547,5 +559,27 @@ mod tests {
         )
         .expect("should not fail");
         assert_eq!(applied, 0);
+    }
+
+    #[test]
+    fn password_lookup_for_export_respects_document_passwords() {
+        let doc_id = "export-pw-test-doc-id";
+        {
+            let mut guard = crate::pdf::DOCUMENT_PASSWORDS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            guard.insert(doc_id.to_string(), "top-secret".to_string());
+        }
+        assert_eq!(
+            crate::pdf::get_document_password(doc_id).as_deref(),
+            Some("top-secret")
+        );
+        {
+            let mut guard = crate::pdf::DOCUMENT_PASSWORDS
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            guard.remove(doc_id);
+        }
+        assert_eq!(crate::pdf::get_document_password(doc_id), None);
     }
 }

@@ -1,13 +1,11 @@
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react"
 import type {
   View,
   Doc,
   TabState,
   ViewMode,
-  ThemeMode,
-  ColorTheme,
 } from "./types"
-import { getPalette, isDarkMode } from "./theme"
+import { applyTheme } from "./theme"
 
 import {
   HomeIcon,
@@ -17,120 +15,46 @@ import {
   SettingsIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronDownIcon,
   SearchIcon,
+  SwapHorizontalIcon,
+  TrashIcon,
+  XIcon,
 } from "./icons"
 import Dashboard from "./components/library/Dashboard"
 import Library from "./components/library/Library"
 import PdfReader from "./components/reader/PdfReader"
 import SearchView from "./components/library/SearchView"
-import Settings from "./components/settings/Settings"
 import FolderDialog from "./components/library/FolderDialog"
+
+const Settings = lazy(() => import("./components/settings/Settings"))
 import AuraLogo from "./components/AuraLogo"
-import {
-  getFileSize,
-  isTauriContext,
-  openLocalPdf,
-  takeLaunchQueue,
-  validateAndResolvePaths,
-  type LocalPdfSelection,
-} from "./services/tauri"
-import {
-  formatPdfImportFailure,
-  openPdfFilesDirect,
-  type PickedPdf,
-} from "./services/pdf/import"
+import { isTauriContext } from "./services/tauri"
+import { useLaunchHandler } from "./hooks/useLaunchHandler"
 import { NativePdfEngine } from "./services/pdf/engine"
 import { db, normalizeDocumentPath } from "./services/db"
+import {
+  cancelPendingReaderStateForDoc,
+  cancelPendingSessionSave,
+  flushAllPendingWorkspaceWrites,
+  flushReaderStateForDoc,
+  queueReaderStateSave,
+  queueSessionSave,
+} from "./services/db/readerStateSync"
 import { useAppStore } from "./stores/useAppStore"
 import { useShallow } from "zustand/react/shallow"
-
-function applyTheme(mode: ThemeMode, colorTheme: ColorTheme, amoled: boolean) {
-  const palette = getPalette(mode, colorTheme, amoled)
-  const dark = isDarkMode(mode)
-  const root = document.documentElement
-
-  root.setAttribute("data-theme-fade", "")
-  root.classList.toggle("dark", dark)
-  root.classList.toggle("light", !dark)
-
-  root.style.setProperty("--background", palette.background)
-  root.style.setProperty("--foreground", palette.foreground)
-  root.style.setProperty("--card", palette.card)
-  root.style.setProperty("--card-foreground", palette.foreground)
-  root.style.setProperty("--secondary", palette.secondary)
-  root.style.setProperty("--secondary-foreground", palette.mutedForeground)
-  root.style.setProperty("--muted", palette.muted)
-  root.style.setProperty("--muted-foreground", palette.mutedForeground)
-  root.style.setProperty("--border", palette.border)
-  root.style.setProperty("--primary", palette.primary)
-  root.style.setProperty("--primary-foreground", palette.primaryForeground)
-  root.style.setProperty("--accent", palette.primary)
-  root.style.setProperty("--accent-foreground", palette.primaryForeground)
-  root.style.setProperty("--ring", palette.ring)
-
-  // Canonical dark theme default icon/logo as main app brand
-  root.style.setProperty("--logo-bg-start", "#0F172A")
-  root.style.setProperty("--logo-bg-end", "#060A12")
-  root.style.setProperty("--logo-border", "#1E293B")
-
-  // Interswitched document colors: Crisp Alabaster White document with active accent
-  root.style.setProperty("--logo-doc-bg-start", "#FFFFFF")
-  root.style.setProperty("--logo-doc-bg-end", "#F1F5F9")
-  root.style.setProperty("--logo-doc-border", "transparent")
-  root.style.setProperty("--logo-doc-line-1", "#0F172A")
-  root.style.setProperty("--logo-doc-line-2", palette.primary || "#00D2FF")
-  root.style.setProperty("--logo-doc-line-3", "#94A3B8")
-
-  // Back sheet & subtle lighting accents
-  root.style.setProperty("--logo-back-start", "#0369A1")
-  root.style.setProperty("--logo-back-end", "#075985")
-  root.style.setProperty("--logo-back-border", "transparent")
-  root.style.setProperty("--logo-foil-color", "#BAE6FD")
-  root.style.setProperty("--logo-foil-opacity", "0.65")
-  root.style.setProperty("--logo-glow-opacity", "0.18")
-
-  setTimeout(() => root.removeAttribute("data-theme-fade"), 280)
-}
-
-let readerStateSaveTimer: ReturnType<typeof setTimeout> | undefined
-const pendingReaderStates = new Map<string, {
-  page: number
-  zoom: number
-  rotation: number
-  viewMode: ViewMode
-  bookmarks: TabState["bookmarks"]
-}>()
-
-function queueReaderStateSave(
-  docId: string,
-  state: {
-    page: number
-    zoom: number
-    rotation: number
-    viewMode: ViewMode
-    bookmarks: TabState["bookmarks"]
-  },
-) {
-  pendingReaderStates.set(docId, state)
-  if (readerStateSaveTimer) clearTimeout(readerStateSaveTimer)
-  readerStateSaveTimer = setTimeout(async () => {
-    const states = [...pendingReaderStates.entries()]
-    pendingReaderStates.clear()
-    await Promise.all(
-      states.map(([id, snapshot]) =>
-        db.saveReaderState(id, snapshot).catch((error) =>
-          console.warn("Failed to save reader state", error),
-        ),
-      ),
-    )
-  }, 500)
-}
 
 // ── Nav ───────────────────────────────────────────────────────
 type NavItem = {
   id: string
   label: string
-  icon: React.ComponentType<{ size?: number; className?: string }>
+  icon: React.ComponentType<{
+    size?: number
+    className?: string
+    strokeWidth?: number
+    fill?: string
+    fillOpacity?: number
+  }>
   view: View
 }
 
@@ -143,6 +67,18 @@ const NAV_SECONDARY: NavItem[] = [
   { id: "folders", label: "Folders", icon: FolderIcon, view: "library" },
 ]
 const ALL_FOLDERS = "__folders__"
+
+function remapIndexAfterReorder(
+  index: number,
+  fromIdx: number,
+  toIdx: number,
+): number {
+  if (fromIdx === toIdx) return index
+  if (index === fromIdx) return toIdx
+  if (fromIdx < toIdx && index > fromIdx && index <= toIdx) return index - 1
+  if (fromIdx > toIdx && index >= toIdx && index < fromIdx) return index + 1
+  return index
+}
 
 export default function App() {
   const {
@@ -168,6 +104,7 @@ export default function App() {
     saveDocuments,
     createFolder,
     setDocumentsFolder,
+    setDocumentsFavorite,
     deleteDocumentFromStore,
   } = useAppStore(
     useShallow((state) => ({
@@ -193,6 +130,7 @@ export default function App() {
       saveDocuments: state.saveDocuments,
       createFolder: state.createFolder,
       setDocumentsFolder: state.setDocumentsFolder,
+      setDocumentsFavorite: state.setDocumentsFavorite,
       deleteDocumentFromStore: state.deleteDocument,
     })),
   )
@@ -204,20 +142,53 @@ export default function App() {
     assignSelected: boolean
   } | null>(null)
   const [folderMenuOpen, setFolderMenuOpen] = useState(false)
+  const folderMenuRef = useRef<HTMLDivElement>(null)
 
   // Tab state
   const [tabs, setTabs] = useState<TabState[]>([])
   const [activeTabIdx, setActiveTabIdx] = useState(0)
 
-  // Startup & native UX state
-  const [startupReady, setStartupReady] = useState(() => !isTauriContext())
-  const [isDraggingOver, setIsDraggingOver] = useState(false)
+  // Split View state (Phase 4)
+  const [isSplitView, setIsSplitView] = useState(false)
+  const [splitTabIdx, setSplitTabIdx] = useState(0)
+  const [splitRatio, setSplitRatio] = useState(0.5)
+  const [syncSplitScroll, setSyncSplitScroll] = useState(false)
+  const [focusedSplitPane, setFocusedSplitPane] = useState<"left" | "right">(
+    "left",
+  )
+  const [splitFocusMode, setSplitFocusMode] = useState(false)
+  const [splitToolbarHostEl, setSplitToolbarHostEl] =
+    useState<HTMLDivElement | null>(null)
+  const [splitShadowTab, setSplitShadowTab] = useState<TabState | null>(null)
+  const [leftSyncSignal, setLeftSyncSignal] = useState<{
+    page: number
+    seq: number
+  } | null>(null)
+  const [rightSyncSignal, setRightSyncSignal] = useState<{
+    page: number
+    seq: number
+  } | null>(null)
+  const splitContainerRef = useRef<HTMLDivElement>(null)
+  const splitSyncSeqRef = useRef(0)
+
+  // Always-fresh refs so async file dialogs route reliably without impure state updaters
+  const tabsRef = useRef(tabs)
+  tabsRef.current = tabs
+  const activeTabIdxRef = useRef(activeTabIdx)
+  activeTabIdxRef.current = activeTabIdx
+  const splitTabIdxRef = useRef(splitTabIdx)
+  splitTabIdxRef.current = splitTabIdx
+  const isSplitViewRef = useRef(isSplitView)
+  isSplitViewRef.current = isSplitView
+  const focusedSplitPaneRef = useRef(focusedSplitPane)
+  focusedSplitPaneRef.current = focusedSplitPane
+
+  // App notice timer state
   const [appNotice, setAppNotice] = useState<{
     message: string
     isError?: boolean
   } | null>(null)
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const openingDialogRef = useRef(false)
 
   const showNotice = useCallback((message: string, isError = false) => {
     setAppNotice({ message, isError })
@@ -227,8 +198,42 @@ export default function App() {
     }, 4200)
   }, [])
 
+  const hasAppliedThemeRef = useRef(false)
+  const wasAutoCollapsedRef = useRef(false)
+
+  const handleManualToggleCollapsed = useCallback(
+    (next: boolean) => {
+      wasAutoCollapsedRef.current = false
+      setCollapsed(next)
+    },
+    [setCollapsed],
+  )
+
   useEffect(() => {
-    applyTheme(themeMode, colorTheme, amoled)
+    const mq = window.matchMedia("(max-width: 879px)")
+    if (mq.matches && !useAppStore.getState().collapsed) {
+      wasAutoCollapsedRef.current = true
+      setCollapsed(true)
+    }
+    const handleChange = (e: MediaQueryListEvent) => {
+      if (e.matches) {
+        if (!useAppStore.getState().collapsed) {
+          wasAutoCollapsedRef.current = true
+          setCollapsed(true)
+        }
+      } else if (wasAutoCollapsedRef.current) {
+        wasAutoCollapsedRef.current = false
+        setCollapsed(false)
+      }
+    }
+    mq.addEventListener("change", handleChange)
+    return () => mq.removeEventListener("change", handleChange)
+  }, [setCollapsed])
+
+  useEffect(() => {
+    const animate = hasAppliedThemeRef.current
+    hasAppliedThemeRef.current = true
+    applyTheme(themeMode, colorTheme, amoled, { animate })
     if (themeMode === "system") {
       const mq = window.matchMedia("(prefers-color-scheme: dark)")
       const handler = () => applyTheme("system", colorTheme, amoled)
@@ -254,7 +259,7 @@ export default function App() {
   }
 
   const openDocsInTabs = useCallback(
-    async (docsToOpen: Doc[]) => {
+    async (docsToOpen: Doc[], targetPane?: "left" | "right") => {
       if (docsToOpen.length === 0) return
 
       const preparedTabs: { doc: Doc; state: Omit<TabState, "doc"> }[] = []
@@ -276,35 +281,58 @@ export default function App() {
             page,
             zoom: saved?.zoom ?? 100,
             rotation: saved?.rotation ?? 0,
-            viewMode: saved?.viewMode as ViewMode ?? "single",
+            viewMode: (saved?.viewMode as ViewMode) ?? "single",
             bookmarks: saved?.bookmarks ?? [],
           },
         })
       }
 
-      setTabs((prev) => {
-        const next = [...prev]
-        let targetIdx = 0
-        for (const item of preparedTabs) {
-          const targetIdLower = normalizeDocumentPath(item.doc.id).toLowerCase()
-          const existingIdx = next.findIndex(
-            (t) =>
-              normalizeDocumentPath(t.doc.id).toLowerCase() === targetIdLower,
-          )
-          if (existingIdx >= 0) {
-            next[existingIdx] = {
-              ...next[existingIdx],
-              doc: { ...next[existingIdx].doc, ...item.doc },
-            }
-            targetIdx = existingIdx
-          } else {
-            next.push({ doc: item.doc, ...item.state })
-            targetIdx = next.length - 1
+      const next = [...tabsRef.current]
+      let targetIdx = 0
+      for (const item of preparedTabs) {
+        const targetIdLower = normalizeDocumentPath(item.doc.id).toLowerCase()
+        const existingIdx = next.findIndex(
+          (t) => normalizeDocumentPath(t.doc.id).toLowerCase() === targetIdLower,
+        )
+        if (existingIdx >= 0) {
+          next[existingIdx] = {
+            ...next[existingIdx],
+            doc: { ...next[existingIdx].doc, ...item.doc },
           }
+          targetIdx = existingIdx
+        } else {
+          next.push({ doc: item.doc, ...item.state })
+          targetIdx = next.length - 1
         }
+      }
+
+      setTabs(next)
+      tabsRef.current = next
+
+      const openInRightPane =
+        isSplitViewRef.current &&
+        (targetPane === "right" ||
+          (targetPane !== "left" && focusedSplitPaneRef.current === "right"))
+
+      if (openInRightPane) {
+        const preservedLeftIdx = Math.min(
+          activeTabIdxRef.current,
+          Math.max(0, next.length - 1),
+        )
+        setActiveTabIdx(preservedLeftIdx)
+        setSplitTabIdx(targetIdx)
+        setSplitShadowTab(
+          targetIdx === preservedLeftIdx && next[targetIdx]
+            ? { ...next[targetIdx] }
+            : null,
+        )
+        setFocusedSplitPane("right")
+      } else {
         setActiveTabIdx(targetIdx)
-        return next
-      })
+        if (isSplitViewRef.current && targetIdx === splitTabIdxRef.current) {
+          setSplitShadowTab(next[targetIdx] ? { ...next[targetIdx] } : null)
+        }
+      }
 
       setView("reader")
     },
@@ -318,205 +346,24 @@ export default function App() {
     [openDocsInTabs],
   )
 
-  /**
-   * Workflow A: Open PDF files directly from disk without importing into the persistent Library.
-   */
-  const openPickedPdfsDirect = useCallback(
-    async (pickedFiles: PickedPdf[]) => {
-      if (pickedFiles.length === 0) return
-      const currentDocs = useAppStore.getState().documents
-      const result = await openPdfFilesDirect(pickedFiles, currentDocs)
-
-      if (result.opened.length > 0) {
-        await saveDocuments(result.opened)
-        await openDocsInTabs(result.opened)
-      }
-
-      if (result.failures.length > 0) {
-        const firstErr = result.failures[0]
-        showNotice(
-          `Could not open "${firstErr.file.name}": ${formatPdfImportFailure(firstErr.error)}`,
-          true,
-        )
-      }
-    },
-    [openDocsInTabs, saveDocuments, showNotice],
-  )
-
-  /**
-   * Native `Ctrl + O` / Open PDF handler: opens native file picker and immediately opens the PDF.
-   */
-  const handleNativeOpenFileDialog = useCallback(async () => {
-    if (openingDialogRef.current) return
-    openingDialogRef.current = true
-    try {
-      const selected = await openLocalPdf()
-      if (!selected) return
-      await openPickedPdfsDirect([selected])
-    } catch (e) {
-      showNotice(`Failed to open PDF: ${formatPdfImportFailure(e)}`, true)
-    } finally {
-      openingDialogRef.current = false
-    }
-  }, [openPickedPdfsDirect, showNotice])
-
-  /**
-   * Drain any pending CLI / single-instance launch requests from Rust backend.
-   */
-  const drainAndOpenLaunchQueue = useCallback(
-    async (existingDocsOverride?: Doc[]): Promise<Doc[]> => {
-      const queue = await takeLaunchQueue()
-      if (queue.length === 0) return []
-
-      const validFiles: LocalPdfSelection[] = []
-      const invalidMessages: string[] = []
-
-      for (const item of queue) {
-        if (item.status === "valid") {
-          validFiles.push({
-            path: item.path,
-            name: item.name,
-            size: item.size,
-          })
-        } else {
-          invalidMessages.push(item.error || `Invalid PDF file: ${item.path}`)
-        }
-      }
-
-      if (invalidMessages.length > 0) {
-        showNotice(invalidMessages[0], true)
-      }
-
-      if (validFiles.length === 0) return []
-
-      const baseDocs = existingDocsOverride ?? useAppStore.getState().documents
-      const result = await openPdfFilesDirect(validFiles, baseDocs)
-      if (result.opened.length > 0) {
-        await saveDocuments(result.opened)
-      }
-      if (result.failures.length > 0) {
-        const firstErr = result.failures[0]
-        showNotice(
-          `Could not open "${firstErr.file.name}": ${formatPdfImportFailure(firstErr.error)}`,
-          true,
-        )
-      }
-      return result.opened
-    },
-    [saveDocuments, showNotice],
-  )
-
-  // Unified Startup Initialization: load DB, restore session tabs, and handle direct CLI PDF launch without flashing empty UI
-  useEffect(() => {
-    let mounted = true
-    const safetyTimer = window.setTimeout(() => {
-      if (mounted) {
-        console.warn("[STARTUP] Workspace initialization timeout reached; displaying UI")
-        setStartupReady(true)
-      }
-    }, 1200)
-
-    async function initializeWorkspace() {
-      try {
-        try {
-          await loadDocuments()
-        } catch (e) {
-          console.warn("Failed to load documents on startup:", e)
-        }
-        const currentDocs = useAppStore.getState().documents
-
-        // 1. Restore previous session tabs if enabled
-        const restoredTabs: TabState[] = []
-        let targetActiveIdx = 0
-
-        if (reopenLastSession) {
-          try {
-            const session = await db.getSession()
-            if (session && session.tabs.length > 0) {
-              for (const docId of session.tabs) {
-                const targetLower = normalizeDocumentPath(docId).toLowerCase()
-                const doc = currentDocs.find(
-                  (d) =>
-                    normalizeDocumentPath(d.id).toLowerCase() === targetLower,
-                )
-                if (
-                  !doc ||
-                  !doc.path ||
-                  (isTauriContext() && (await getFileSize(doc.path).catch(() => null)) === null)
-                ) {
-                  continue
-                }
-                const saved = await db.getReaderState(doc.id).catch(() => null)
-                restoredTabs.push({
-                  doc: doc as Doc,
-                  page: saved?.page ?? 1,
-                  zoom: saved?.zoom ?? 100,
-                  rotation: saved?.rotation ?? 0,
-                  viewMode: (saved?.viewMode as ViewMode) ?? "single",
-                  bookmarks: saved?.bookmarks ?? [],
-                })
-              }
-              targetActiveIdx = restoredTabs.length
-                ? Math.min(session.activeTabIdx, restoredTabs.length - 1)
-                : 0
-            }
-          } catch (e) {
-            console.warn("Failed to restore session", e)
-          }
-        }
-
-        // 2. Check for direct CLI PDF launch (e.g. double-clicking a PDF in Windows Explorer)
-        try {
-          const launchedDocs = await drainAndOpenLaunchQueue(
-            useAppStore.getState().documents,
-          )
-          for (const doc of launchedDocs) {
-            const targetLower = normalizeDocumentPath(doc.id).toLowerCase()
-            const existingIdx = restoredTabs.findIndex(
-              (t) =>
-                normalizeDocumentPath(t.doc.id).toLowerCase() === targetLower,
-            )
-            if (existingIdx >= 0) {
-              restoredTabs[existingIdx] = { ...restoredTabs[existingIdx], doc }
-              targetActiveIdx = existingIdx
-            } else {
-              const saved = await db.getReaderState(doc.id).catch(() => null)
-              restoredTabs.push({
-                doc,
-                page: saved?.page ?? 1,
-                zoom: saved?.zoom ?? 100,
-                rotation: saved?.rotation ?? 0,
-                viewMode: (saved?.viewMode as ViewMode) ?? "single",
-                bookmarks: saved?.bookmarks ?? [],
-              })
-              targetActiveIdx = restoredTabs.length - 1
-            }
-          }
-        } catch (e) {
-          console.warn("Failed to process launch queue on startup:", e)
-        }
-
-        if (mounted && restoredTabs.length > 0) {
-          setTabs(restoredTabs)
-          setActiveTabIdx(targetActiveIdx)
-          setView("reader")
-        }
-      } catch (e) {
-        console.warn("Workspace initialization error:", e)
-      } finally {
-        if (mounted) {
-          window.clearTimeout(safetyTimer)
-          setStartupReady(true)
-        }
-      }
-    }
-
-    initializeWorkspace()
-    return () => {
-      mounted = false
-      window.clearTimeout(safetyTimer)
-    }
-  }, [])
+  const {
+    startupReady,
+    isDraggingOver,
+    setIsDraggingOver,
+    handleNativeOpenFileDialog,
+    handleHtmlDrop,
+  } = useLaunchHandler({
+    reopenLastSession,
+    loadDocuments,
+    saveDocuments,
+    openDocsInTabs,
+    setTabs,
+    setActiveTabIdx,
+    setView,
+    isSplitViewRef,
+    focusedSplitPaneRef,
+    showNotice,
+  })
 
   // Keep open tab `doc` metadata in sync when `documents` updates (e.g., when user clicks "Add to Library" or "Favorite")
   useEffect(() => {
@@ -532,34 +379,29 @@ export default function App() {
     )
   }, [documents])
 
-  // Listen for single-instance forwarded PDF launches while AuraPDF is already running
-  useEffect(() => {
-    if (!isTauriContext()) return
-    let unlisten: (() => void) | undefined
-    import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen("aurapdf://open-files", async () => {
-          const opened = await drainAndOpenLaunchQueue()
-          if (opened.length > 0) {
-            await openDocsInTabs(opened)
-          }
-        }),
-      )
-      .then((fn) => {
-        unlisten = fn
-      })
-      .catch((e) =>
-        console.warn("Failed to listen for single-instance events:", e),
-      )
+  const viewRef = useRef<View>(view)
+  viewRef.current = view
 
-    return () => {
-      unlisten?.()
-    }
-  }, [drainAndOpenLaunchQueue, openDocsInTabs])
-
-  // Global keyboard shortcuts: `Ctrl + O` (Open PDF anywhere) and `Alt + Enter` (Fullscreen)
+  // Global keyboard shortcuts: `Ctrl + O` (Open PDF anywhere), `Ctrl + K` (Search outside reader), and `F11` / `Alt + Enter` (Fullscreen)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "k" &&
+        viewRef.current !== "reader"
+      ) {
+        e.preventDefault()
+        e.stopPropagation()
+        setView("search")
+        setTimeout(() => {
+          document
+            .querySelector<HTMLInputElement>('main input[placeholder*="Search"]')
+            ?.focus()
+        }, 40)
+        return
+      }
       if (
         (e.ctrlKey || e.metaKey) &&
         !e.shiftKey &&
@@ -616,78 +458,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown, true)
   }, [handleNativeOpenFileDialog])
 
-  // Native Tauri file drag-and-drop support across the entire application
-  useEffect(() => {
-    if (!isTauriContext()) return
-    let unlisten: (() => void) | undefined
-    import("@tauri-apps/api/webview")
-      .then(({ getCurrentWebview }) =>
-        getCurrentWebview().onDragDropEvent(async (event) => {
-          const type = event.payload.type
-          if (type === "enter" || type === "over") {
-            setIsDraggingOver(true)
-          } else if (type === "leave") {
-            setIsDraggingOver(false)
-          } else if (type === "drop") {
-            setIsDraggingOver(false)
-            const rawPaths = event.payload.paths || []
-            if (rawPaths.length === 0) return
-            const { valid, invalid } = await validateAndResolvePaths(rawPaths)
-            if (invalid.length > 0) {
-              const badName =
-                invalid[0].path.split(/[\\/]/).pop() || invalid[0].path
-              showNotice(`Cannot open "${badName}": ${invalid[0].error}`, true)
-            }
-            if (valid.length > 0) {
-              await openPickedPdfsDirect(valid)
-            }
-          }
-        }),
-      )
-      .then((fn) => {
-        unlisten = fn
-      })
-      .catch(() => {})
-    return () => {
-      unlisten?.()
-    }
-  }, [openPickedPdfsDirect, showNotice])
-
-  // HTML5 Drag & Drop fallback (for browser preview or when OS drag passes through DOM)
-  async function handleHtmlDrop(e: React.DragEvent) {
-    if (!e.dataTransfer?.types?.includes("Files")) return
-    e.preventDefault()
-    setIsDraggingOver(false)
-    if (isTauriContext()) return // Handled by native webview onDragDropEvent
-
-    const allFiles = Array.from(e.dataTransfer.files || [])
-    if (allFiles.length === 0) return
-
-    const pdfFiles = allFiles.filter((f) =>
-      f.name.toLowerCase().endsWith(".pdf"),
-    )
-    const nonPdfCount = allFiles.length - pdfFiles.length
-    if (nonPdfCount > 0) {
-      showNotice(
-        `Skipped ${nonPdfCount} unsupported non-PDF file${
-          nonPdfCount > 1 ? "s" : ""
-        }`,
-        true,
-      )
-    }
-    if (pdfFiles.length === 0) return
-
-    const picked: PickedPdf[] = await Promise.all(
-      pdfFiles.map(async (file) => ({
-        path: URL.createObjectURL(file),
-        size: file.size,
-        data: new Uint8Array(await file.arrayBuffer()),
-        name: file.name,
-      })),
-    )
-    await openPickedPdfsDirect(picked)
-  }
-
   function toggleSelected(id: string) {
     setSelectedIds((current) => {
       const next = new Set(current)
@@ -695,9 +465,52 @@ export default function App() {
       return next
     })
   }
+  const selectIds = useCallback(
+    (ids: string[], mode: "add" | "replace" = "add") => {
+      setSelectedIds((current) => {
+        const next = mode === "replace" ? new Set<string>() : new Set(current)
+        for (const id of ids) next.add(id)
+        return next
+      })
+    },
+    [],
+  )
   function clearSelection() {
     setSelectedIds(new Set())
+    setFolderMenuOpen(false)
   }
+
+  // Close Move popover when clicking outside its container.
+  useEffect(() => {
+    if (!folderMenuOpen) return
+    function onPointerDown(e: PointerEvent) {
+      if (
+        folderMenuRef.current &&
+        !folderMenuRef.current.contains(e.target as Node)
+      ) {
+        setFolderMenuOpen(false)
+      }
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    return () => document.removeEventListener("pointerdown", onPointerDown)
+  }, [folderMenuOpen])
+
+  // Escape closes Move popover first, otherwise clears the multi-selection.
+  useEffect(() => {
+    if (view === "reader" || selectedIds.size === 0 || folderDialog) return
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Escape") return
+      e.preventDefault()
+      if (folderMenuOpen) {
+        setFolderMenuOpen(false)
+      } else {
+        setSelectedIds(new Set())
+        setFolderMenuOpen(false)
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [view, selectedIds.size, folderDialog, folderMenuOpen])
 
   async function deleteDocument(id: string) {
     if (confirmBeforeDeleting) {
@@ -706,6 +519,7 @@ export default function App() {
       if (!window.confirm(`Remove ${label} from your library?`)) return
     }
     await deleteDocumentFromStore(id)
+    cancelPendingReaderStateForDoc(id)
     const deletedTabIndexes = tabs
       .map((tab, index) => (tab.doc.id === id ? index : -1))
       .filter((index) => index >= 0)
@@ -721,13 +535,114 @@ export default function App() {
     )
     setTabs(nextTabs)
     setActiveTabIdx(nextActive)
+    if (nextTabs.length === 0) {
+      setIsSplitView(false)
+      setSplitShadowTab(null)
+      setSplitFocusMode(false)
+      setSplitTabIdx(0)
+    } else if (isSplitView) {
+      const deletedSplit = deletedTabIndexes.includes(splitTabIdx)
+      const nextRight = Math.min(
+        Math.max(
+          0,
+          splitTabIdx -
+            deletedTabIndexes.filter((index) => index < splitTabIdx).length,
+        ),
+        nextTabs.length - 1,
+      )
+      setSplitTabIdx(nextRight)
+      if (deletedSplit || nextRight === nextActive) {
+        setIsSplitView(false)
+        setSplitShadowTab(null)
+        setSplitFocusMode(false)
+      }
+    }
     await NativePdfEngine.closeDocument(id).catch((e) =>
       console.warn("Failed to close deleted PDF", e),
     )
-    await db.saveSession(
-      nextTabs.length ? nextActive : 0,
-      nextTabs.map((tab) => ({ doc_id: tab.doc.id })),
+    cancelPendingSessionSave()
+    try {
+      await db.saveSession(
+        nextTabs.length ? nextActive : 0,
+        nextTabs.map((tab) => ({ doc_id: tab.doc.id })),
+      )
+    } catch (e) {
+      console.warn("Failed to save session after deleting document", e)
+    }
+    if (nextTabs.length === 0) setView("library")
+  }
+
+  async function deleteDocumentsBatch(ids: string[]) {
+    if (ids.length === 0) return
+    if (confirmBeforeDeleting) {
+      const label =
+        ids.length === 1
+          ? (() => {
+              const targetDoc = documents.find((d) => d.id === ids[0])
+              return targetDoc ? `"${targetDoc.name}"` : "this document"
+            })()
+          : `${ids.length} documents`
+      if (!window.confirm(`Remove ${label} from your library?`)) return
+    }
+    const idSet = new Set(ids)
+    for (const id of ids) {
+      await deleteDocumentFromStore(id)
+      cancelPendingReaderStateForDoc(id)
+    }
+    clearSelection()
+    const deletedTabIndexes = tabs
+      .map((tab, index) => (idSet.has(tab.doc.id) ? index : -1))
+      .filter((index) => index >= 0)
+    if (deletedTabIndexes.length === 0) return
+    const nextTabs = tabs.filter((tab) => !idSet.has(tab.doc.id))
+    const nextActive = Math.min(
+      Math.max(
+        0,
+        activeTabIdx -
+          deletedTabIndexes.filter((index) => index < activeTabIdx).length,
+      ),
+      Math.max(0, nextTabs.length - 1),
     )
+    setTabs(nextTabs)
+    setActiveTabIdx(nextActive)
+    if (nextTabs.length === 0) {
+      setIsSplitView(false)
+      setSplitShadowTab(null)
+      setSplitFocusMode(false)
+      setSplitTabIdx(0)
+    } else if (isSplitView) {
+      const deletedSplit = deletedTabIndexes.includes(splitTabIdx)
+      const nextRight = Math.min(
+        Math.max(
+          0,
+          splitTabIdx -
+            deletedTabIndexes.filter((index) => index < splitTabIdx).length,
+        ),
+        nextTabs.length - 1,
+      )
+      setSplitTabIdx(nextRight)
+      if (deletedSplit || nextRight === nextActive) {
+        setIsSplitView(false)
+        setSplitShadowTab(null)
+        setSplitFocusMode(false)
+      }
+    }
+    await Promise.all(
+      ids.map((id) =>
+        NativePdfEngine.closeDocument(id).catch((e) =>
+          console.warn("Failed to close deleted PDF", e),
+        ),
+      ),
+    )
+    cancelPendingSessionSave()
+    try {
+      await db.saveSession(
+        nextTabs.length ? nextActive : 0,
+        nextTabs.map((tab) => ({ doc_id: tab.doc.id })),
+      )
+    } catch (e) {
+      console.warn("Failed to save session after batch delete", e)
+    }
     if (nextTabs.length === 0) setView("library")
   }
 
@@ -744,42 +659,140 @@ export default function App() {
   // Save session when tabs change (after startup initialization completes)
   useEffect(() => {
     if (!startupReady) return
-    const timer = setTimeout(() => {
-      db.saveSession(
-        activeTabIdx,
-        tabs.map((t) => ({ doc_id: t.doc.id })),
-      ).catch((e) => console.warn(e))
-    }, 300)
-    return () => clearTimeout(timer)
+    queueSessionSave(
+      activeTabIdx,
+      tabs.map((t) => ({ doc_id: t.doc.id })),
+    )
   }, [tabs, activeTabIdx, startupReady])
 
+  // Flush debounced reader state and session writes immediately before close or backgrounding
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      void flushAllPendingWorkspaceWrites()
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        void flushAllPendingWorkspaceWrites()
+      }
+    }
+
+    window.addEventListener("beforeunload", onBeforeUnload)
+    document.addEventListener("visibilitychange", onVisibilityChange)
+
+    let unlistenClose: (() => void) | undefined
+    let disposed = false
+
+    if (isTauriContext()) {
+      import("@tauri-apps/api/window")
+        .then(async ({ getCurrentWindow }) => {
+          const unlisten = await getCurrentWindow().onCloseRequested(async () => {
+            await Promise.race([
+              flushAllPendingWorkspaceWrites().catch(() => undefined),
+              new Promise<void>((resolve) => setTimeout(resolve, 1500)),
+            ])
+          })
+          if (disposed) {
+            unlisten()
+          } else {
+            unlistenClose = unlisten
+          }
+        })
+        .catch((err) => {
+          console.warn("[App] Failed to attach close-flush handler:", err)
+        })
+    }
+
+    return () => {
+      disposed = true
+      window.removeEventListener("beforeunload", onBeforeUnload)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+      unlistenClose?.()
+    }
+  }, [])
+
   function closeTab(idx: number) {
+    const closedDoc = tabs[idx]?.doc
     const next = tabs.filter((_, i) => i !== idx)
-    if (next.length === 0) {
-      setView("dashboard")
-      setTabs([])
-      const closedDoc = tabs[idx]?.doc
-      if (closedDoc) {
+    if (closedDoc) {
+      void flushReaderStateForDoc(closedDoc.id)
+      if (!next.some((tab) => tab.doc.id === closedDoc.id)) {
         NativePdfEngine.closeDocument(closedDoc.id).catch((e) =>
           console.warn("Failed to close PDF", e),
         )
       }
+      if (
+        closedDoc.path?.startsWith("blob:") &&
+        !next.some((tab) => tab.doc.path === closedDoc.path)
+      ) {
+        URL.revokeObjectURL(closedDoc.path)
+      }
+    }
+    if (next.length === 0) {
+      setView("dashboard")
+      setTabs([])
+      setIsSplitView(false)
+      setSplitFocusMode(false)
+      setSplitShadowTab(null)
       db.saveSession(0, []).catch((e) =>
         console.warn("Failed to clear session", e),
       )
       return
     }
-    const closedDoc = tabs[idx]?.doc
-    if (closedDoc && !next.some((tab) => tab.doc.id === closedDoc.id)) {
-      NativePdfEngine.closeDocument(closedDoc.id).catch((e) =>
-        console.warn("Failed to close PDF", e),
-      )
-    }
     const newActive =
       idx <= activeTabIdx ? Math.max(0, activeTabIdx - 1) : activeTabIdx
     setTabs(next)
     setActiveTabIdx(newActive)
+    let nextRight = splitTabIdx
+    if (splitTabIdx >= next.length) {
+      nextRight = next.length - 1
+      setSplitTabIdx(nextRight)
+    } else if (idx < splitTabIdx) {
+      nextRight = Math.max(0, splitTabIdx - 1)
+      setSplitTabIdx(nextRight)
+    }
+    if (nextRight === newActive && next[nextRight]) {
+      setSplitShadowTab((prev) => prev ?? { ...next[nextRight] })
+    } else {
+      setSplitShadowTab(null)
+    }
   }
+
+  const reorderTab = useCallback((fromIdx: number, toIdx: number) => {
+    const currentTabs = tabsRef.current
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= currentTabs.length ||
+      toIdx >= currentTabs.length
+    ) {
+      return
+    }
+    const nextTabs = [...currentTabs]
+    const [moved] = nextTabs.splice(fromIdx, 1)
+    nextTabs.splice(toIdx, 0, moved)
+
+    const nextActive = remapIndexAfterReorder(
+      activeTabIdxRef.current,
+      fromIdx,
+      toIdx,
+    )
+    const nextSplit = remapIndexAfterReorder(
+      splitTabIdxRef.current,
+      fromIdx,
+      toIdx,
+    )
+
+    setTabs(nextTabs)
+    setActiveTabIdx(nextActive)
+    setSplitTabIdx(nextSplit)
+    void db
+      .saveSession(
+        nextActive,
+        nextTabs.map((t) => ({ doc_id: t.doc.id })),
+      )
+      .catch((e) => console.warn("Failed to save reordered session", e))
+  }, [])
 
   function updateTab(idx: number, update: Partial<TabState>) {
     setTabs((prev) =>
@@ -799,6 +812,122 @@ export default function App() {
       }),
     )
   }
+
+  const toggleSplitView = useCallback(() => {
+    if (isSplitView) {
+      setIsSplitView(false)
+      setSplitShadowTab(null)
+      setSplitFocusMode(false)
+      setFocusedSplitPane("left")
+      return
+    }
+    if (tabs.length === 0) return
+    const defaultRightIdx =
+      tabs.length > 1 ? (activeTabIdx + 1) % tabs.length : activeTabIdx
+    setSplitTabIdx(defaultRightIdx)
+    setSplitShadowTab(
+      defaultRightIdx === activeTabIdx && tabs[defaultRightIdx]
+        ? { ...tabs[defaultRightIdx] }
+        : null,
+    )
+    setSplitRatio(0.5)
+    setFocusedSplitPane("left")
+    setSplitFocusMode(false)
+    setIsSplitView(true)
+  }, [isSplitView, tabs, activeTabIdx])
+
+  const swapSplitPanes = useCallback(() => {
+    if (!isSplitViewRef.current) return
+    const curLeft = activeTabIdxRef.current
+    const curRight = splitTabIdxRef.current
+    if (curRight === null || curLeft === curRight) return
+    setActiveTabIdx(curRight)
+    setSplitTabIdx(curLeft)
+    setSplitShadowTab(null)
+    setFocusedSplitPane((prev) => (prev === "left" ? "right" : "left"))
+  }, [])
+
+  const selectLeftSplitTab = useCallback(
+    (idx: number) => {
+      if (isSplitViewRef.current && idx === splitTabIdx && idx !== activeTabIdx) {
+        swapSplitPanes()
+        return
+      }
+      setActiveTabIdx(idx)
+      if (idx === splitTabIdx && tabs[idx]) {
+        setSplitShadowTab((prev) => prev ?? { ...tabs[idx] })
+      } else {
+        setSplitShadowTab(null)
+      }
+      const chosen = tabs[idx]
+      if (chosen) recordDocumentAccess(chosen.doc)
+    },
+    [splitTabIdx, activeTabIdx, tabs, recordDocumentAccess, swapSplitPanes],
+  )
+
+  const selectRightSplitTab = useCallback(
+    (idx: number) => {
+      if (isSplitViewRef.current && idx === activeTabIdx && idx !== splitTabIdx) {
+        swapSplitPanes()
+        return
+      }
+      setSplitTabIdx(idx)
+      if (idx === activeTabIdx && tabs[idx]) {
+        setSplitShadowTab({ ...tabs[idx] })
+      } else {
+        setSplitShadowTab(null)
+      }
+      const chosen = tabs[idx]
+      if (chosen) recordDocumentAccess(chosen.doc)
+    },
+    [activeTabIdx, splitTabIdx, tabs, recordDocumentAccess, swapSplitPanes],
+  )
+
+  const handleRightTabUpdate = useCallback(
+    (idx: number, update: Partial<TabState>) => {
+      if (splitTabIdx === activeTabIdx) {
+        setSplitShadowTab((prev) => {
+          const base = prev ?? tabs[splitTabIdx]
+          return base ? { ...base, ...update } : prev
+        })
+      } else {
+        updateTab(idx, update)
+      }
+    },
+    [splitTabIdx, activeTabIdx, tabs],
+  )
+
+  const startSplitResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault()
+      const container = splitContainerRef.current
+      if (!container) return
+      const target = e.currentTarget
+      target.setPointerCapture(e.pointerId)
+
+      const updateRatio = (clientX: number) => {
+        const rect = container.getBoundingClientRect()
+        if (rect.width <= 0) return
+        const next = (clientX - rect.left) / rect.width
+        setSplitRatio(Math.min(0.72, Math.max(0.28, next)))
+      }
+
+      const onMove = (moveEvent: PointerEvent) => {
+        updateRatio(moveEvent.clientX)
+      }
+
+      const onEnd = () => {
+        window.removeEventListener("pointermove", onMove)
+        window.removeEventListener("pointerup", onEnd)
+        window.removeEventListener("pointercancel", onEnd)
+      }
+
+      window.addEventListener("pointermove", onMove)
+      window.addEventListener("pointerup", onEnd)
+      window.addEventListener("pointercancel", onEnd)
+    },
+    [],
+  )
 
   const w = collapsed ? 48 : 208
   const libraryDocuments = documents.filter((d) => d.inLibrary !== false)
@@ -869,10 +998,12 @@ export default function App() {
         >
           <span>{appNotice.message}</span>
           <button
+            type="button"
             onClick={() => setAppNotice(null)}
-            className="text-muted-foreground hover:text-foreground ml-1"
+            aria-label="Dismiss notice"
+            className="text-muted-foreground hover:text-foreground ml-1 p-0.5 rounded-md hover:bg-muted transition-colors"
           >
-            ✕
+            <XIcon size={12} />
           </button>
         </div>
       )}
@@ -880,10 +1011,10 @@ export default function App() {
       {view !== "reader" /* Sidebar — blends with background */ && (
         <aside
           style={{ width: w, minWidth: w }}
-          className="relative flex flex-col h-full border-r border-border/40 bg-background transition-[width,min-width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden z-30 shrink-0"
+          className="relative flex flex-col h-full border-r border-border/40 bg-background transition-[width,min-width] duration-220 ease-[var(--ease-out)] overflow-hidden z-30 shrink-0"
         >
           <div
-            className={`flex items-center h-16 border-b border-border/30 shrink-0 transition-all duration-200 ${
+            className={`flex items-center h-16 border-b border-border/30 shrink-0 transition-[padding] duration-200 ease-[var(--ease-out)] ${
               collapsed ? "justify-center px-0" : "px-3.5"
             }`}
           >
@@ -901,9 +1032,9 @@ export default function App() {
                   </span>
                 </span>
                 <button
-                  onClick={() => setCollapsed(true)}
+                  onClick={() => handleManualToggleCollapsed(true)}
                   aria-label="Collapse sidebar"
-                  className="ml-auto p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  className="ml-auto p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   title="Collapse sidebar"
                 >
                   <ChevronLeftIcon size={14} />
@@ -911,17 +1042,7 @@ export default function App() {
               </>
             )}
             {collapsed && (
-              <div
-                role="button"
-                tabIndex={0}
-                aria-label="Expand sidebar"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") setCollapsed(false)
-                }}
-                className="w-10 h-10 flex items-center justify-center cursor-pointer hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-lg"
-                onClick={() => setCollapsed(false)}
-                title="Expand sidebar"
-              >
+              <div className="w-10 h-10 flex items-center justify-center rounded-lg">
                 <AuraLogo size={32} />
               </div>
             )}
@@ -929,7 +1050,7 @@ export default function App() {
 
           <nav className="flex-1 overflow-y-auto py-4 px-2 flex flex-col gap-1">
             {!collapsed && (
-              <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground fade-in">
+              <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-[0.07em] text-muted-foreground/75 fade-in">
                 Library
               </p>
             )}
@@ -947,7 +1068,7 @@ export default function App() {
             ))}
             <div className="my-3 mx-1 border-t border-border/30" />
             {!collapsed && (
-              <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground fade-in">
+              <p className="px-3 pb-1 text-[11px] font-medium uppercase tracking-[0.07em] text-muted-foreground/75 fade-in">
                 Collections
               </p>
             )}
@@ -1001,7 +1122,7 @@ export default function App() {
 
             {collapsed && (
               <button
-                onClick={() => setCollapsed(false)}
+                onClick={() => handleManualToggleCollapsed(false)}
                 aria-label="Expand sidebar"
                 title="Expand sidebar"
                 className="flex items-center justify-center w-full p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -1014,16 +1135,16 @@ export default function App() {
       )}
 
       <div className="flex-1 min-w-0 h-full flex flex-col relative">
-        <main className="flex-1 min-w-0 h-full overflow-hidden">
+        <main className="relative flex-1 min-w-0 h-full overflow-hidden">
           {view === "dashboard" && (
             <div key="view-dashboard" className="h-full w-full view-enter">
               <Dashboard
                 onOpenDoc={openDoc}
                 onOpenFileDialog={handleNativeOpenFileDialog}
                 onDeleteDocument={deleteDocument}
-                onNavigate={(v) => {
+                onNavigate={(v, nextFilter) => {
                   setView(v)
-                  setLibraryFilter("all")
+                  setLibraryFilter(nextFilter ?? "all")
                   clearSelection()
                 }}
                 onNotice={showNotice}
@@ -1041,6 +1162,7 @@ export default function App() {
                 filter={libraryFilter}
                 selectedIds={selectedIds}
                 onToggleSelected={toggleSelected}
+                onSelectIds={selectIds}
                 onNewFolder={() => setFolderDialog({ assignSelected: false })}
                 onOpenFolder={(id) => {
                   setLibraryFilter(id)
@@ -1055,92 +1177,144 @@ export default function App() {
                 onOpenDoc={openDoc}
                 selectedIds={selectedIds}
                 onToggleSelected={toggleSelected}
+                onSelectIds={selectIds}
               />
             </div>
           )}
           {view === "settings" && (
             <div key="view-settings" className="h-full w-full view-enter">
-              <Settings
-                themeMode={themeMode}
-                setThemeMode={setThemeMode}
-                colorTheme={colorTheme}
-                setColorTheme={setColorTheme}
-                amoled={amoled}
-                setAmoled={setAmoled}
-                reopenLastSession={reopenLastSession}
-                setReopenLastSession={setReopenLastSession}
-              />
+              <Suspense fallback={<div className="flex-1 bg-background" />}>
+                <Settings
+                  themeMode={themeMode}
+                  setThemeMode={setThemeMode}
+                  colorTheme={colorTheme}
+                  setColorTheme={setColorTheme}
+                  amoled={amoled}
+                  setAmoled={setAmoled}
+                  reopenLastSession={reopenLastSession}
+                  setReopenLastSession={setReopenLastSession}
+                />
+              </Suspense>
             </div>
           )}
-          {view !== "reader" && selectedIds.size > 0 && (
-            <div className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-border bg-card/95 px-3 py-2 shadow-xl backdrop-blur-sm toast-slide-up">
-              <span className="text-xs font-medium text-foreground">
-                {selectedIds.size} selected
-              </span>
-              <div className="relative">
+          {view !== "reader" && selectedIds.size > 0 && (() => {
+            const selectedDocs = documents.filter((d) => selectedIds.has(d.id))
+            const allSelectedFavorited =
+              selectedDocs.length > 0 &&
+              selectedDocs.every((d) => d.favorite === true)
+
+            return (
+              <div
+                role="toolbar"
+                aria-label="Selected documents actions"
+                className="selection-dock dock-pop-up absolute bottom-6 left-1/2 -translate-x-1/2 z-50 min-h-[42px] rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 whitespace-nowrap text-foreground"
+              >
+                <div className="flex items-center gap-2 pl-1 pr-1.5 select-none">
+                  <span className="inline-flex items-center justify-center min-w-[22px] h-5 px-1.5 rounded-md bg-primary text-primary-foreground text-[11px] font-semibold tabular-nums">
+                    {selectedIds.size}
+                  </span>
+                  <span className="text-xs font-medium text-foreground">
+                    Selected
+                  </span>
+                </div>
+                <div className="h-4 w-px bg-white/12 [.light_&]:bg-black/10 mx-0.5" />
                 <button
-                  onClick={() => setFolderMenuOpen((open) => !open)}
-                  className="rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                  type="button"
+                  onClick={async () => {
+                    await setDocumentsFavorite(
+                      [...selectedIds],
+                      !allSelectedFavorited,
+                    )
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-foreground hover:bg-white/10 [.light_&]:hover:bg-black/6 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  Add to Folder
+                  <StarIcon
+                    size={13}
+                    filled={allSelectedFavorited}
+                    className={
+                      allSelectedFavorited
+                        ? "text-amber-500 [.light_&]:text-amber-600"
+                        : undefined
+                    }
+                  />
+                  {allSelectedFavorited ? "Unfavorite" : "Favorite"}
                 </button>
-                {folderMenuOpen && (
-                  <div className="absolute bottom-full left-0 mb-1 w-44 rounded-lg border border-border bg-card py-1 shadow-xl modal-pop">
-                    {folders.map((folder) => (
+                <div ref={folderMenuRef} data-menu-container className="relative">
+                  <button
+                    type="button"
+                    aria-expanded={folderMenuOpen}
+                    onClick={() => setFolderMenuOpen((open) => !open)}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-foreground hover:bg-white/10 [.light_&]:hover:bg-black/6 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <FolderIcon size={13} />
+                    Move
+                    <ChevronDownIcon
+                      size={11}
+                      className={`opacity-70 transition-transform duration-150 ${
+                        folderMenuOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                  {folderMenuOpen && (
+                    <div className="selection-dock dropdown-up absolute bottom-full mb-2.5 left-0 min-w-60 whitespace-nowrap flex flex-col rounded-xl p-1.5 z-50">
                       <button
-                        key={folder.id}
+                        type="button"
                         onClick={async () => {
-                          await setDocumentsFolder([...selectedIds], folder.id)
+                          await setDocumentsFolder([...selectedIds], null)
                           clearSelection()
+                        }}
+                        className="block w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-white/10 [.light_&]:hover:bg-black/6 text-muted-foreground hover:text-foreground transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-white/10 [.light_&]:focus-visible:bg-black/6"
+                      >
+                        Unfiled
+                      </button>
+                      {folders.map((folder) => (
+                        <button
+                          key={folder.id}
+                          type="button"
+                          onClick={async () => {
+                            await setDocumentsFolder([...selectedIds], folder.id)
+                            clearSelection()
+                          }}
+                          className="block w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-white/10 [.light_&]:hover:bg-black/6 text-foreground truncate transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-white/10 [.light_&]:focus-visible:bg-black/6"
+                        >
+                          {folder.name}
+                        </button>
+                      ))}
+                      <div className="my-1 mx-1 border-t border-white/12 [.light_&]:border-black/10" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFolderDialog({ assignSelected: true })
                           setFolderMenuOpen(false)
                         }}
-                        className="block w-full px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted"
+                        className="block w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium text-primary hover:bg-white/10 [.light_&]:hover:bg-black/6 transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-white/10 [.light_&]:focus-visible:bg-black/6"
                       >
-                        {folder.name}
+                        + Create Folder from Selection
                       </button>
-                    ))}
-                    <button
-                      onClick={async () => {
-                        await setDocumentsFolder([...selectedIds], null)
-                        clearSelection()
-                        setFolderMenuOpen(false)
-                      }}
-                      className="block w-full px-3 py-1.5 text-left text-xs text-muted-foreground hover:bg-muted"
-                    >
-                      Unfiled
-                    </button>
-                    <div className="my-1 border-t border-border" />
-                    <button
-                      onClick={() => {
-                        setFolderDialog({ assignSelected: true })
-                        setFolderMenuOpen(false)
-                      }}
-                      className="block w-full px-3 py-1.5 text-left text-xs text-primary hover:bg-muted"
-                    >
-                      + Create Folder from Selection
-                    </button>
-                  </div>
-                )}
+                    </div>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void deleteDocumentsBatch([...selectedIds])}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:text-red-400 [.light_&]:hover:text-red-600 hover:bg-red-500/12 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <TrashIcon size={13} />
+                  Delete
+                </button>
+                <div className="h-4 w-px bg-white/12 [.light_&]:bg-black/10 mx-0.5" />
+                <button
+                  type="button"
+                  onClick={clearSelection}
+                  aria-label="Clear selection"
+                  title="Clear selection (Esc)"
+                  className="flex items-center justify-center h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground hover:bg-white/10 [.light_&]:hover:bg-black/6 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <XIcon size={13} />
+                </button>
               </div>
-              <button
-                onClick={async () => {
-                  await Promise.all(
-                    [...selectedIds].map((id) => deleteDocument(id)),
-                  )
-                  clearSelection()
-                }}
-                className="rounded-md px-2 py-1.5 text-xs text-red-500 hover:bg-red-500/10"
-              >
-                Delete
-              </button>
-              <button
-                onClick={clearSelection}
-                className="rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted"
-              >
-                Esc
-              </button>
-            </div>
-          )}
+            )
+          })()}
           {folderDialog && (
             <FolderDialog
               title="New folder"
@@ -1156,23 +1330,217 @@ export default function App() {
 
       {view === "reader" && tabs.length > 0 && (
         <div className="fixed inset-0 z-50 reader-enter">
-          <PdfReader
-            tabs={tabs}
-            activeTabIdx={activeTabIdx}
-            resumeToast={resumeToast}
-            onResumeToastDismiss={() => setResumeToast(null)}
-            onTabChange={(idx) => {
-              setActiveTabIdx(idx)
-              const tab = tabs[idx]
-              if (tab) recordDocumentAccess(tab.doc)
-            }}
-            onTabClose={closeTab}
-            onTabUpdate={updateTab}
-            onBack={() => setView("dashboard")}
-            onOpenDoc={openDoc}
-            onOpenFileDialog={handleNativeOpenFileDialog}
-            onNotice={showNotice}
-          />
+          {!isSplitView ? (
+            <PdfReader
+              tabs={tabs}
+              activeTabIdx={activeTabIdx}
+              resumeToast={resumeToast}
+              onResumeToastDismiss={() => setResumeToast(null)}
+              onTabChange={(idx) => {
+                setActiveTabIdx(idx)
+                const tab = tabs[idx]
+                if (tab) recordDocumentAccess(tab.doc)
+              }}
+              onTabClose={closeTab}
+              onTabReorder={reorderTab}
+              onTabUpdate={updateTab}
+              onBack={() => setView("dashboard")}
+              onOpenDoc={openDoc}
+              onOpenFileDialog={handleNativeOpenFileDialog}
+              onNotice={showNotice}
+              isSplitActive={false}
+              onToggleSplitView={toggleSplitView}
+            />
+          ) : (
+            (() => {
+              const safeRightIdx = Math.min(splitTabIdx, tabs.length - 1)
+              const rightTabs =
+                safeRightIdx === activeTabIdx && splitShadowTab
+                  ? tabs.map((t, idx) =>
+                      idx === safeRightIdx ? splitShadowTab : t,
+                    )
+                  : tabs
+              const sharedSplitConfig = {
+                focusedPane: focusedSplitPane,
+                onFocusPane: (pane: "left" | "right") =>
+                  setFocusedSplitPane(pane),
+                leftTabIdx: activeTabIdx,
+                rightTabIdx: safeRightIdx,
+                onSelectLeftTab: selectLeftSplitTab,
+                onSelectRightTab: selectRightSplitTab,
+                onOpenRightPdf: () => {
+                  setFocusedSplitPane("right")
+                  void handleNativeOpenFileDialog("right")
+                },
+                syncScroll: syncSplitScroll,
+                onToggleSyncScroll: () => setSyncSplitScroll((v) => !v),
+                onSwapPanes: swapSplitPanes,
+                canSwapPanes: tabs.length > 1 && activeTabIdx !== safeRightIdx,
+                isRatioModified: Math.abs(splitRatio - 0.5) > 0.02,
+                onResetRatio: () => setSplitRatio(0.5),
+                onExitSplit: toggleSplitView,
+              }
+              return (
+                <div className="relative flex h-full w-full flex-col bg-background">
+                  {/* Single Unified Split Top Host (portals focused pane's Tab Strip + Toolbar full-width) */}
+                  <div
+                    ref={setSplitToolbarHostEl}
+                    className="relative z-40 w-full shrink-0"
+                  />
+
+                  {/* Dual Resizable Reader Workspace */}
+                  <div
+                    ref={splitContainerRef}
+                    className="flex flex-1 min-h-0 w-full overflow-hidden"
+                  >
+                    <div
+                      onPointerDownCapture={() => setFocusedSplitPane("left")}
+                      style={{ width: `${splitRatio * 100}%` }}
+                      className={`h-full min-w-0 relative transition-shadow ${
+                        focusedSplitPane === "left"
+                          ? "ring-1 ring-inset ring-primary/35"
+                          : ""
+                      }`}
+                    >
+                      <PdfReader
+                        tabs={tabs}
+                        activeTabIdx={activeTabIdx}
+                        resumeToast={resumeToast}
+                        onResumeToastDismiss={() => setResumeToast(null)}
+                        onTabChange={selectLeftSplitTab}
+                        onTabClose={closeTab}
+                        onTabReorder={reorderTab}
+                        onTabUpdate={updateTab}
+                        onBack={() => setView("dashboard")}
+                        onOpenDoc={(d) => void openDocsInTabs([d], "left")}
+                        onOpenFileDialog={() =>
+                          handleNativeOpenFileDialog("left")
+                        }
+                        onNotice={showNotice}
+                        isSplitActive={true}
+                        isSplitPane={true}
+                        keyboardActive={focusedSplitPane === "left"}
+                        onToggleSplitView={toggleSplitView}
+                        splitToolbarHost={splitToolbarHostEl}
+                        splitViewConfig={{
+                          ...sharedSplitConfig,
+                          pane: "left",
+                          isFocusedPane: focusedSplitPane === "left",
+                        }}
+                        externalProReaderMode={splitFocusMode}
+                        onSetExternalProReaderMode={setSplitFocusMode}
+                        externalPageSync={leftSyncSignal}
+                        onPageSynced={(syncedPage) => {
+                          if (!syncSplitScroll) return
+                          const nextSeq = ++splitSyncSeqRef.current
+                          setRightSyncSignal({ page: syncedPage, seq: nextSeq })
+                        }}
+                      />
+                    </div>
+
+                    {/* Draggable & Keyboard-Accessible Split View Divider */}
+                    <div
+                      role="separator"
+                      tabIndex={0}
+                      aria-orientation="vertical"
+                      aria-label="Resize split panes"
+                      aria-valuemin={28}
+                      aria-valuemax={72}
+                      aria-valuenow={Math.round(splitRatio * 100)}
+                      title="Drag or use Left/Right arrows to resize · Double-click or press Home/Enter to reset 50 / 50"
+                      onPointerDown={startSplitResize}
+                      onDoubleClick={() => setSplitRatio(0.5)}
+                      onKeyDown={(e) => {
+                        if (e.key === "ArrowLeft") {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          const step = e.shiftKey ? 0.05 : 0.02
+                          setSplitRatio((r) =>
+                            Math.max(0.28, Number((r - step).toFixed(3))),
+                          )
+                        } else if (e.key === "ArrowRight") {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          const step = e.shiftKey ? 0.05 : 0.02
+                          setSplitRatio((r) =>
+                            Math.min(0.72, Number((r + step).toFixed(3))),
+                          )
+                        } else if (e.key === "Home" || e.key === "Enter") {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setSplitRatio(0.5)
+                        }
+                      }}
+                      className="group relative -mx-[4.5px] w-[10px] shrink-0 cursor-col-resize flex items-center justify-center z-30 focus-visible:outline-none"
+                    >
+                      <div className="h-full w-px bg-border/60 group-hover:bg-primary group-focus-visible:bg-primary group-hover:shadow-[0_0_8px_color-mix(in_srgb,var(--primary)_55%,transparent)] group-focus-visible:shadow-[0_0_8px_color-mix(in_srgb,var(--primary)_55%,transparent)] transition-[background-color,box-shadow] duration-150" />
+                      <div className="pointer-events-none absolute h-9 w-[5px] rounded-full bg-primary/90 shadow-xs opacity-0 scale-y-75 group-hover:opacity-100 group-hover:scale-y-100 group-focus-visible:opacity-100 group-focus-visible:scale-y-100 group-focus-visible:ring-2 group-focus-visible:ring-ring/70 transition-[opacity,transform] duration-150" />
+                      {tabs.length > 1 && activeTabIdx !== safeRightIdx && (
+                        <button
+                          type="button"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            swapSplitPanes()
+                          }}
+                          aria-label="Swap left and right PDFs"
+                          title="Swap left and right PDFs"
+                          className="absolute -translate-y-8 flex h-6 w-6 items-center justify-center rounded-full border border-border bg-card text-foreground shadow-md opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 group-focus-visible:opacity-100 group-focus-visible:scale-100 hover:border-primary/60 hover:text-primary transition-[opacity,transform,border-color,color] duration-150 cursor-pointer"
+                        >
+                          <SwapHorizontalIcon size={12} />
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      onPointerDownCapture={() => setFocusedSplitPane("right")}
+                      className={`flex-1 h-full min-w-0 relative transition-shadow ${
+                        focusedSplitPane === "right"
+                          ? "ring-1 ring-inset ring-primary/35"
+                          : ""
+                      }`}
+                    >
+                      <PdfReader
+                        tabs={rightTabs}
+                        activeTabIdx={safeRightIdx}
+                        resumeToast={null}
+                        onResumeToastDismiss={() => {}}
+                        onTabChange={selectRightSplitTab}
+                        onTabClose={closeTab}
+                        onTabReorder={reorderTab}
+                        onTabUpdate={handleRightTabUpdate}
+                        onBack={() => setView("dashboard")}
+                        onOpenDoc={(d) => void openDocsInTabs([d], "right")}
+                        onOpenFileDialog={() =>
+                          handleNativeOpenFileDialog("right")
+                        }
+                        onNotice={showNotice}
+                        isSplitActive={true}
+                        isSplitPane={true}
+                        keyboardActive={focusedSplitPane === "right"}
+                        onToggleSplitView={toggleSplitView}
+                        splitToolbarHost={splitToolbarHostEl}
+                        splitViewConfig={{
+                          ...sharedSplitConfig,
+                          pane: "right",
+                          isFocusedPane: focusedSplitPane === "right",
+                        }}
+                        externalProReaderMode={splitFocusMode}
+                        onSetExternalProReaderMode={setSplitFocusMode}
+                        externalPageSync={rightSyncSignal}
+                        onPageSynced={(syncedPage) => {
+                          if (!syncSplitScroll) return
+                          const nextSeq = ++splitSyncSeqRef.current
+                          setLeftSyncSignal({ page: syncedPage, seq: nextSeq })
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )
+            })()
+          )}
         </div>
       )}
     </div>
@@ -1197,20 +1565,25 @@ function NavBtn({
     <button
       onClick={onClick}
       title={collapsed ? item.label : undefined}
-      className={`relative nav-item flex items-center gap-2.5 w-full px-3 py-2 rounded-lg text-[14px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
-        collapsed ? "justify-center" : ""
+      className={`relative nav-item flex items-center gap-2.5 w-full py-2 rounded-lg text-[14px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
+        collapsed ? "justify-center px-0" : "px-3"
       } ${
         active
           ? "bg-primary/12 text-primary shadow-2xs"
           : secondary
-            ? "text-muted-foreground hover:text-foreground/90 hover:bg-muted/40 hover:translate-x-0.5 font-normal"
-            : "text-muted-foreground hover:text-foreground/90 hover:bg-muted/40 hover:translate-x-0.5"
+            ? "text-muted-foreground hover:text-foreground/90 hover:bg-muted/40 font-normal"
+            : "text-muted-foreground hover:text-foreground/90 hover:bg-muted/40"
       }`}
     >
-      {active && (
-        <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-primary transition-all duration-200" />
+      {active && !collapsed && (
+        <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-primary transition-colors duration-150" />
       )}
-      <Icon size={17} />
+      <Icon
+        size={17}
+        strokeWidth={active ? 1.85 : 1.5}
+        fill={active ? "currentColor" : "none"}
+        fillOpacity={active ? 0.16 : undefined}
+      />
       {!collapsed && <span className="truncate">{item.label}</span>}
     </button>
   )

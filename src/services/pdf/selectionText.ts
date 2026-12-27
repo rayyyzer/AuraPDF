@@ -74,7 +74,7 @@ function joinLine(words: SelectionWord[]): string {
  * `hyphenated` words lose their trailing hyphen only when the next line continues in
  * lowercase, which is the normal typographic signal for a split word.
  */
-export function joinLines(lines: SelectionWord[][]): string {
+function joinLines(lines: SelectionWord[][]): string {
   let result = ""
   for (const line of lines) {
     const text = joinLine(line)

@@ -17,6 +17,29 @@ export default defineConfig(({ mode }) => {
       minify: !emitSourcemaps,
       cssMinify: true,
       reportCompressedSize: false,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: "vendor-react",
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: "vendor-tauri",
+                test: /node_modules[\\/]@tauri-apps[\\/]/,
+                priority: 20,
+              },
+              {
+                name: "vendor-state",
+                test: /node_modules[\\/](zustand|@tanstack)[\\/]/,
+                priority: 10,
+              },
+            ],
+          },
+        },
+      },
     },
     plugins: [react(), tailwindcss()],
     resolve: {

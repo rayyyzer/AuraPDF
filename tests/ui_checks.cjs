@@ -10,6 +10,15 @@ const PORT = 9577
 const BASE = `http://localhost:${PORT}`
 const OUT = path.join(__dirname, "screenshots")
 
+async function launchChromium() {
+  for (const channel of [undefined, "msedge", "chrome"]) {
+    try {
+      return await chromium.launch({ headless: true, ...(channel ? { channel } : {}) })
+    } catch {}
+  }
+  throw new Error("No Chromium/Edge/Chrome browser binary available for Playwright")
+}
+
 async function main() {
   const server = spawn(
     process.platform === "win32" ? "npx.cmd" : "npx",
@@ -17,7 +26,7 @@ async function main() {
     { cwd: path.resolve(__dirname, ".."), stdio: "ignore", shell: true },
   )
 
-  const browser = await chromium.launch({ headless: true })
+  const browser = await launchChromium()
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   const errors = []
   page.on("pageerror", (error) => errors.push(error.message))
@@ -50,23 +59,23 @@ async function main() {
     await page.evaluate(() => localStorage.setItem("aura:themeMode", "light"))
     await page.reload()
     await page.waitForTimeout(1400)
-    const lightMark = await page.evaluate(() =>
-      Boolean(document.querySelector('svg [id="auraMarkBadge"]')),
+    const lightLogo = await page.evaluate(() =>
+      Boolean(document.querySelector('svg[data-logo-theme="light"]')),
     )
     const isLight = await page.evaluate(() =>
       document.documentElement.classList.contains("light"),
     )
-    await check("light theme renders the light mark", lightMark)
+    await check("light theme renders the unified light logo", lightLogo)
     await check("light theme actually applies", isLight)
     await page.screenshot({ path: path.join(OUT, "21-theme-light.png") })
 
     await page.evaluate(() => localStorage.setItem("aura:themeMode", "dark"))
     await page.reload()
     await page.waitForTimeout(1400)
-    const darkMark = await page.evaluate(() =>
-      Boolean(document.querySelector('svg [id="auraMarkBadge"]')),
+    const darkLogo = await page.evaluate(() =>
+      Boolean(document.querySelector('svg[data-logo-theme="dark"]')),
     )
-    await check("dark theme keeps the original wordmark", !darkMark)
+    await check("dark theme renders the unified dark logo", darkLogo)
     await page.screenshot({ path: path.join(OUT, "22-theme-dark.png") })
 
     // Library: one header row, one search field, one primary action.

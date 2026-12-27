@@ -1,0 +1,987 @@
+<!doctype html>
+<html lang="en" data-theme="lagoon">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AuraPDF — Calm, Native PDF Studio for Windows</title>
+  <meta name="description" content="A fast, offline-first PDF reader, library, and vector annotation studio for Windows 10/11. Powered by Rust, PDFium, and local OCR." />
+  <link rel="icon" type="image/png" href="./images/app-icon.png" />
+  <style>
+    @font-face {
+      font-family: "Instrument Serif";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("./fonts/instrument-serif-400.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("./fonts/inter-400.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 500;
+      font-display: swap;
+      src: url("./fonts/inter-500.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "Inter";
+      font-style: normal;
+      font-weight: 600;
+      font-display: swap;
+      src: url("./fonts/inter-600.woff2") format("woff2");
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("./fonts/jetbrains-mono-400.woff2") format("woff2");
+    }
+
+    :root,
+    [data-theme="lagoon"] {
+      --bg: #08141A;
+      --surface: #0E1E25;
+      --surface-2: #152B33;
+      --fg: #E9F3F2;
+      --muted: #8AAEB3;
+      --border: #21404A;
+      --primary: #34A39C;
+      --primary-fg: #041A1A;
+      --primary-soft: rgba(52, 163, 156, 0.14);
+    }
+    [data-theme="mirage"] {
+      --bg: #15100B;
+      --surface: #1F1810;
+      --surface-2: #2A2117;
+      --fg: #F8F1E6;
+      --muted: #B7A288;
+      --border: #3B2F21;
+      --primary: #D9963F;
+      --primary-fg: #1C1003;
+      --primary-soft: rgba(217, 150, 63, 0.14);
+    }
+    [data-theme="twilight"] {
+      --bg: #0F0D1A;
+      --surface: #171425;
+      --surface-2: #201C33;
+      --fg: #F1EFF8;
+      --muted: #A49EC2;
+      --border: #2F2A47;
+      --primary: #8E86D8;
+      --primary-fg: #110E26;
+      --primary-soft: rgba(142, 134, 216, 0.15);
+    }
+    [data-theme="garnet"] {
+      --bg: #160B0E;
+      --surface: #211116;
+      --surface-2: #2D171E;
+      --fg: #FAEFF1;
+      --muted: #BD979F;
+      --border: #40242D;
+      --primary: #D8697F;
+      --primary-fg: #22070D;
+      --primary-soft: rgba(216, 105, 127, 0.15);
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.55;
+      overflow-x: hidden;
+      transition: background-color 220ms cubic-bezier(0.23, 1, 0.32, 1), color 220ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    img {
+      display: block;
+      max-width: 100%;
+    }
+
+    a {
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+    }
+
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Sticky Top Nav */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: color-mix(in srgb, var(--bg) 86%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    }
+
+    .nav-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      height: 60px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand img {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 6px rgba(0, 0, 0, 0.35);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .nav-links a {
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--muted);
+      padding: 8px 12px;
+      border-radius: 8px;
+      transition: color 140ms ease, background-color 140ms ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--fg);
+      background: var(--surface);
+    }
+
+    .nav-links .nav-gh {
+      color: var(--fg);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      margin-left: 6px;
+      padding: 7px 12px;
+    }
+
+    .nav-links .nav-gh:hover {
+      background: var(--surface-2);
+    }
+
+    /* Editorial Asymmetric Hero */
+    .hero {
+      padding: 48px 0 28px;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+      gap: 32px;
+      align-items: end;
+    }
+
+    .hero-title {
+      margin: 0;
+      font-family: "Instrument Serif", Georgia, serif;
+      font-weight: 400;
+      font-size: clamp(2.65rem, 5.1vw, 4.15rem);
+      line-height: 1.01;
+      letter-spacing: -0.025em;
+      text-wrap: balance;
+    }
+
+    .hero-sub {
+      margin: 16px 0 0;
+      max-width: 52ch;
+      font-size: 15px;
+      color: var(--muted);
+      line-height: 1.58;
+    }
+
+    .hero-side {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 12px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 10px;
+      width: 100%;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 0 18px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+        border-color 140ms cubic-bezier(0.23, 1, 0.32, 1),
+        transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .btn:active {
+      transform: scale(0.97);
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-fg);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 4px 14px -4px rgba(0, 0, 0, 0.45);
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.07);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--fg);
+      border-color: var(--border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface-2);
+    }
+
+    .btn-meta {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11.5px;
+      font-weight: 400;
+      opacity: 0.78;
+    }
+
+    .spec-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px 14px;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .spec-strip span::before {
+      content: "";
+      display: inline-block;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--primary);
+      margin-right: 7px;
+      vertical-align: middle;
+      opacity: 0.85;
+    }
+
+    /* Interactive Workspace Contact Sheet */
+    .showcase {
+      padding: 16px 0 64px;
+    }
+
+    .showcase-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .tablist {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 7px 12px;
+      min-height: 34px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 140ms ease, background-color 140ms ease;
+    }
+
+    .tab-btn:hover {
+      color: var(--fg);
+    }
+
+    .tab-btn[aria-selected="true"] {
+      background: var(--surface-2);
+      color: var(--fg);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+
+    .theme-swatches {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .swatch-btn {
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), border-color 140ms ease;
+    }
+
+    .swatch-btn:hover {
+      transform: scale(1.1);
+    }
+
+    .swatch-btn[aria-pressed="true"] {
+      border-color: var(--fg);
+      transform: scale(1.06);
+    }
+
+    .stage-frame {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 8px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 24px 60px -24px rgba(0, 0, 0, 0.72);
+    }
+
+    .stage-img-wrap {
+      position: relative;
+      aspect-ratio: 16 / 10;
+      overflow: hidden;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+    }
+
+    .stage-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .stage-caption {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding: 10px 8px 4px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .stage-caption strong {
+      color: var(--fg);
+      font-weight: 500;
+    }
+
+    /* Section Headings */
+    .section {
+      padding: 64px 0;
+      border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    }
+
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px 24px;
+      margin-bottom: 32px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-family: "Instrument Serif", Georgia, serif;
+      font-weight: 400;
+      font-size: clamp(2rem, 3.6vw, 2.75rem);
+      line-height: 1.08;
+      letter-spacing: -0.02em;
+    }
+
+    .section-lead {
+      margin: 0;
+      max-width: 48ch;
+      font-size: 14.5px;
+      color: var(--muted);
+    }
+
+    /* 2-Column Capability Ledger */
+    .ledger {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .ledger-item {
+      padding: 22px 24px;
+      background: var(--surface);
+      border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+      border-radius: 12px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .ledger-item.wide {
+      grid-column: span 2;
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 24px;
+      align-items: center;
+    }
+
+    .ledger-item h3 {
+      margin: 0 0 8px;
+      font-size: 15.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--fg);
+    }
+
+    .ledger-item p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+      max-width: 62ch;
+    }
+
+    .shortcut-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, max-content));
+      gap: 8px;
+      justify-content: end;
+    }
+
+    .kbd-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .kbd-pill kbd {
+      font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-size: 11px;
+      color: var(--fg);
+    }
+
+    /* Download Manifest */
+    .dl-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .dl-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+      padding: 24px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .dl-card-top h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .dl-card-file {
+      margin: 6px 0 10px;
+      font-size: 12.5px;
+      color: var(--primary);
+      word-break: break-all;
+    }
+
+    .dl-card-desc {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    .dl-card-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .notice {
+      margin-top: 16px;
+      padding: 14px 18px;
+      border-radius: 10px;
+      border: 1px solid color-mix(in srgb, var(--border) 90%, transparent);
+      background: color-mix(in srgb, var(--surface) 70%, var(--bg));
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .notice strong {
+      color: var(--fg);
+      font-weight: 500;
+    }
+
+    .notice a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    .notice a:hover {
+      text-decoration: underline;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+      padding: 28px 0 40px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 24px;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+
+    .footer-links a {
+      text-decoration: none;
+      color: var(--muted);
+      transition: color 140ms ease;
+    }
+
+    .footer-links a:hover {
+      color: var(--fg);
+    }
+
+    /* Responsive */
+    @media (max-width: 900px) {
+      .hero-grid {
+        grid-template-columns: 1fr;
+        gap: 24px;
+      }
+      .hero-side {
+        align-items: flex-start;
+      }
+      .cta-row,
+      .spec-strip {
+        justify-content: flex-start;
+      }
+      .ledger-item.wide {
+        grid-template-columns: 1fr;
+      }
+      .shortcut-row {
+        justify-content: start;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .container {
+        padding: 0 16px;
+      }
+      .nav-links .hide-sm {
+        display: none;
+      }
+      .hero {
+        padding: 36px 0 24px;
+      }
+      .spec-strip {
+        gap: 6px 12px;
+        font-size: 11.5px;
+      }
+      .tablist {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        width: 100%;
+      }
+      .ledger,
+      .dl-grid {
+        grid-template-columns: 1fr;
+      }
+      .ledger-item.wide {
+        grid-column: span 1;
+      }
+      .shortcut-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .cta-row .btn {
+        width: 100%;
+      }
+      .tab-btn {
+        min-height: 40px;
+        padding: 8px 6px;
+        text-align: center;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <img src="./images/app-icon.png" alt="" width="28" height="28" />
+        <span>AuraPDF</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a class="hide-sm" href="#showcase">Showcase</a>
+        <a class="hide-sm" href="#capabilities">Capabilities</a>
+        <a href="#download">Download</a>
+        <a class="nav-gh" href="https://github.com/rayyyzer/AuraPDF" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <h1 class="hero-title">A calm, native PDF studio for Windows.</h1>
+          <p class="hero-sub">
+            Read 500-page papers, annotate with vector ink, fill AcroForms, and OCR scanned slides on a Rust and PDFium engine that never leaves your drive.
+          </p>
+        </div>
+        <div class="hero-side">
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64-setup.exe">
+              <span>Download Setup (.exe)</span>
+              <span class="btn-meta tabular">22.1 MB</span>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64_en-US.msi">
+              <span>Download (.msi)</span>
+              <span class="btn-meta tabular">29.7 MB</span>
+            </a>
+          </div>
+          <div class="spec-strip tabular">
+            <span>Windows 10/11 x64</span>
+            <span>v1.0.0</span>
+            <span>Zero telemetry</span>
+            <span>MIT</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="showcase" class="showcase" aria-label="Workspace showcase">
+      <div class="container">
+        <div class="showcase-toolbar">
+          <div class="tablist" role="tablist" aria-label="Application screens">
+            <button type="button" class="tab-btn" role="tab" aria-selected="true"
+              data-src="./images/dashboard-showcase.png"
+              data-alt="AuraPDF Home Dashboard in Lagoon Dark theme showing Continue Reading hero and Favorites"
+              data-label="Home Dashboard"
+              data-desc="Resume exactly where you left off with reading progress, favorites, and offline typography.">Dashboard</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false"
+              data-src="./images/library-showcase.png"
+              data-alt="AuraPDF Library grid with two documents selected and floating Selection Mode action dock"
+              data-label="Library &amp; Selection Mode"
+              data-desc="Filter by folder or favorite, select ranges with Shift+Click or Ctrl+A, and act from the bottom dock.">Library</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false"
+              data-src="./images/reader-showcase.png"
+              data-alt="AuraPDF Reader displaying a typography monograph alongside the resizable Pages thumbnail sidebar"
+              data-label="Reader Workspace"
+              data-desc="Multi-tab reading, resizable Pages and Bookmarks sidebar, and floating zoom and page controls.">Reader</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false"
+              data-src="./images/annotations-showcase.png"
+              data-alt="AuraPDF Reader showing chisel highlight, ink stroke, sticky note, and open Annotation tools popover"
+              data-label="Vector Annotations"
+              data-desc="Chisel highlights, Bézier pen strokes, sticky notes, and portable PDF export readable in any viewer.">Annotations</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false"
+              data-src="./images/print-showcase.png"
+              data-alt="AuraPDF Print Preview modal showing page sheet with composited annotations and page range options"
+              data-label="Print Preview"
+              data-desc="Live sheet preview with custom page ranges, orientation controls, and composited annotations.">Print Preview</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false"
+              data-src="./images/themes-light.png"
+              data-alt="AuraPDF Home Dashboard in Lagoon Light theme with white squircle logo and paper surfaces"
+              data-label="Light Mode"
+              data-desc="Calibrated light surfaces paired with the Lagoon, Mirage, Twilight, and Garnet editorial palettes.">Light Mode</button>
+          </div>
+
+          <div class="theme-swatches" aria-label="Preview color theme">
+            <span>Theme</span>
+            <button type="button" class="swatch-btn" data-set-theme="lagoon" aria-pressed="true" aria-label="Lagoon theme" title="Lagoon" style="background:#34A39C"></button>
+            <button type="button" class="swatch-btn" data-set-theme="mirage" aria-pressed="false" aria-label="Mirage theme" title="Mirage" style="background:#D9963F"></button>
+            <button type="button" class="swatch-btn" data-set-theme="twilight" aria-pressed="false" aria-label="Twilight theme" title="Twilight" style="background:#8E86D8"></button>
+            <button type="button" class="swatch-btn" data-set-theme="garnet" aria-pressed="false" aria-label="Garnet theme" title="Garnet" style="background:#D8697F"></button>
+          </div>
+        </div>
+
+        <figure class="stage-frame" style="margin:0;">
+          <div class="stage-img-wrap">
+            <img id="showcase-img" src="./images/dashboard-showcase.png" alt="AuraPDF Home Dashboard in Lagoon Dark theme showing Continue Reading hero and Favorites" />
+          </div>
+          <figcaption class="stage-caption">
+            <strong id="showcase-label">Home Dashboard</strong>
+            <span id="showcase-desc">Resume exactly where you left off with reading progress, favorites, and offline typography.</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section id="capabilities" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-title">Engineered for long reading sessions.</h2>
+          <p class="section-lead">Every rendering path, storage table, and font file runs locally on your machine with zero cloud dependencies.</p>
+        </div>
+
+        <div class="ledger">
+          <article class="ledger-item">
+            <h3>Bare-Metal PDFium + Rust</h3>
+            <p>Virtualized page rendering, directional idle prefetch, and request cancellation keep scrolling responsive across large manuals and textbooks with bounded memory use.</p>
+          </article>
+
+          <article class="ledger-item">
+            <h3>100% Local &amp; Offline</h3>
+            <p>No accounts, no cloud sync, no external CDN calls. Your library lives in local SQLite, fonts ship inside the installer, and encrypted PDF passwords stay strictly in memory.</p>
+          </article>
+
+          <article class="ledger-item">
+            <h3>Stationery-Grade Vector Annotations</h3>
+            <p>Chisel highlighters blend into the page while freehand ink smooths to Bézier curves. Export annotated copies with genuine PDF appearance streams that open in Acrobat, Edge, and Preview.</p>
+          </article>
+
+          <article class="ledger-item">
+            <h3>Hybrid Local OCR</h3>
+            <p>Scanned PDFs and image-only lecture slides combine native Windows Media OCR with bundled Tesseract 5 so you can select, copy, and search text offline.</p>
+          </article>
+
+          <article class="ledger-item wide">
+            <div>
+              <h3>Editorial Themes, Forms &amp; Split View</h3>
+              <p>Switch between Lagoon, Mirage, Twilight, and Garnet across Dark, True AMOLED, and Light modes with Original, Sepia, or Dark Page paper filters. Read two PDFs side by side with optional synchronized scrolling, fill AcroForms, organize pages visually, and open Explorer files directly into tabs.</p>
+            </div>
+            <div class="shortcut-row" aria-label="Key keyboard shortcuts">
+              <span class="kbd-pill"><kbd>Ctrl+K</kbd> Search</span>
+              <span class="kbd-pill"><kbd>Ctrl+P</kbd> Print</span>
+              <span class="kbd-pill"><kbd>Ctrl+A</kbd> Select all</span>
+              <span class="kbd-pill"><kbd>Alt+←/→</kbd> History</span>
+              <span class="kbd-pill"><kbd>\</kbd> Chrome</span>
+              <span class="kbd-pill"><kbd>F</kbd> Focus</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="download" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-title">Download AuraPDF v1.0.0</h2>
+          <p class="section-lead">64-bit Windows 10 and Windows 11 installers, published directly through GitHub Releases.</p>
+        </div>
+
+        <div class="dl-grid">
+          <div class="dl-card">
+            <div class="dl-card-top">
+              <h3>Standalone Setup (.exe)</h3>
+              <p class="dl-card-file mono">AuraPDF_1.0.0_x64-setup.exe</p>
+              <p class="dl-card-desc">Recommended for most users. Fast per-user NSIS installer with PDF file associations and single-instance tab handoff.</p>
+            </div>
+            <div class="dl-card-actions">
+              <span class="mono tabular" style="font-size:12.5px; color:var(--muted);">22.1 MB · NSIS</span>
+              <a class="btn btn-primary" href="https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64-setup.exe">Download .exe</a>
+            </div>
+          </div>
+
+          <div class="dl-card">
+            <div class="dl-card-top">
+              <h3>Windows Installer (.msi)</h3>
+              <p class="dl-card-file mono">AuraPDF_1.0.0_x64_en-US.msi</p>
+              <p class="dl-card-desc">Standard WiX MSI package suited for managed machines, silent installs, and repeatable enterprise deployment.</p>
+            </div>
+            <div class="dl-card-actions">
+              <span class="mono tabular" style="font-size:12.5px; color:var(--muted);">29.7 MB · WiX</span>
+              <a class="btn btn-secondary" href="https://github.com/rayyyzer/AuraPDF/releases/latest/download/AuraPDF_1.0.0_x64_en-US.msi">Download .msi</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="notice">
+          <strong>Windows SmartScreen note:</strong> AuraPDF v1.0.0 is currently unsigned. If Windows shows <em>"Windows protected your PC"</em> on first run, click <strong>More info → Run anyway</strong>. Verify installer integrity with <code>SHA256SUMS.txt</code> on the <a href="https://github.com/rayyyzer/AuraPDF/releases/latest" target="_blank" rel="noopener noreferrer">v1.0.0 release page</a>.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>AuraPDF v1.0.0 — Native PDF studio for Windows</span>
+      <div class="footer-links">
+        <a href="https://github.com/rayyyzer/AuraPDF" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/rayyyzer/AuraPDF/releases/latest" target="_blank" rel="noopener noreferrer">Releases</a>
+        <a href="https://github.com/rayyyzer/AuraPDF/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">Third-Party Notices</a>
+        <a href="https://github.com/rayyyzer/AuraPDF/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab-btn[role="tab"]'));
+      var img = document.getElementById('showcase-img');
+      var label = document.getElementById('showcase-label');
+      var desc = document.getElementById('showcase-desc');
+
+      function selectTab(btn) {
+        tabs.forEach(function (t) { t.setAttribute('aria-selected', t === btn ? 'true' : 'false'); });
+        if (!img) return;
+        img.style.opacity = '0.35';
+        var nextSrc = btn.getAttribute('data-src');
+        var nextAlt = btn.getAttribute('data-alt') || '';
+        var nextLabel = btn.getAttribute('data-label') || '';
+        var nextDesc = btn.getAttribute('data-desc') || '';
+        var pre = new Image();
+        pre.onload = function () {
+          img.src = nextSrc;
+          img.alt = nextAlt;
+          if (label) label.textContent = nextLabel;
+          if (desc) desc.textContent = nextDesc;
+          img.style.opacity = '1';
+        };
+        pre.onerror = function () {
+          img.src = nextSrc;
+          img.style.opacity = '1';
+        };
+        pre.src = nextSrc;
+      }
+
+      tabs.forEach(function (btn, idx) {
+        btn.addEventListener('click', function () { selectTab(btn); });
+        btn.addEventListener('keydown', function (e) {
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            var next = tabs[(idx + 1) % tabs.length];
+            next.focus();
+            selectTab(next);
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            var prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+            prev.focus();
+            selectTab(prev);
+          }
+        });
+      });
+
+      var swatches = Array.prototype.slice.call(document.querySelectorAll('.swatch-btn'));
+      swatches.forEach(function (sw) {
+        sw.addEventListener('click', function () {
+          var theme = sw.getAttribute('data-set-theme') || 'lagoon';
+          document.documentElement.setAttribute('data-theme', theme);
+          swatches.forEach(function (s) {
+            s.setAttribute('aria-pressed', s === sw ? 'true' : 'false');
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

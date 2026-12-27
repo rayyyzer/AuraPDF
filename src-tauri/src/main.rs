@@ -8,11 +8,10 @@ fn main() {
             info,
             std::backtrace::Backtrace::force_capture()
         );
-        let _ = std::fs::write("D:\\MYAPP\\AuraPDF\\panic.log", &msg);
-        let _ = std::fs::write("panic.log", &msg);
-        if let Ok(temp) = std::env::var("TEMP") {
-            let _ = std::fs::write(format!("{}\\aurapdf_panic.log", temp), &msg);
-        }
+        let _ = std::fs::write(
+            std::env::temp_dir().join("aurapdf_panic.log"),
+            &msg,
+        );
     }));
     app_lib::run();
 }

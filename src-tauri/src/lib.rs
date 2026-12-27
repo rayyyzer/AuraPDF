@@ -1,9 +1,13 @@
 pub mod export;
+pub mod forms;
+pub mod inspect;
 pub mod launch;
 pub mod ocr;
+pub mod organize;
 pub mod pdf;
 pub mod single_instance;
 pub mod win_assoc;
+pub mod window_state;
 
 use tauri::{Manager, WindowEvent};
 use tauri_plugin_log::{Target, TargetKind};
@@ -22,14 +26,26 @@ fn backup_database(app: &tauri::AppHandle) {
         return;
     }
     let backup = config_dir.join("aurapdf.db.bak");
+    let wal = config_dir.join("aurapdf.db-wal");
+    let backup_wal = config_dir.join("aurapdf.db.bak-wal");
 
-    // One backup per launch: skip if the existing copy is already from this session.
-    if let (Ok(database_meta), Ok(backup_meta)) =
-        (std::fs::metadata(&database), std::fs::metadata(&backup))
+    let effective_db_time = [
+        std::fs::metadata(&database).and_then(|m| m.modified()).ok(),
+        if wal.exists() {
+            std::fs::metadata(&wal).and_then(|m| m.modified()).ok()
+        } else {
+            None
+        },
+    ]
+    .into_iter()
+    .flatten()
+    .max();
+
+    // One backup per launch: skip if the existing backup is already newer than both .db and .db-wal.
+    if let (Some(database_time), Ok(backup_meta)) =
+        (effective_db_time, std::fs::metadata(&backup))
     {
-        if let (Ok(database_time), Ok(backup_time)) =
-            (database_meta.modified(), backup_meta.modified())
-        {
+        if let Ok(backup_time) = backup_meta.modified() {
             if database_time <= backup_time {
                 return;
             }
@@ -42,10 +58,11 @@ fn backup_database(app: &tauri::AppHandle) {
     }
 
     // WAL contents are only durable together with the main file; copy it alongside when
-    // present so the backup is a consistent snapshot rather than an older one.
-    let wal = config_dir.join("aurapdf.db-wal");
+    // present, or remove any stale .bak-wal when the DB is cleanly checkpointed.
     if wal.exists() {
-        let _ = std::fs::copy(&wal, config_dir.join("aurapdf.db.bak-wal"));
+        let _ = std::fs::copy(&wal, &backup_wal);
+    } else if backup_wal.exists() {
+        let _ = std::fs::remove_file(&backup_wal);
     }
 }
 
@@ -59,6 +76,7 @@ fn get_db_url() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    win_assoc::set_process_aumid();
     let args: Vec<String> = std::env::args().collect();
     let cwd = std::env::current_dir().ok();
 
@@ -83,13 +101,22 @@ pub fn run() {
             pdf::pdf_close,
             pdf::pdf_get_page_meta,
             pdf::pdf_render_page,
+            pdf::pdf_render_thumbnail,
             pdf::pdf_get_outline,
             pdf::pdf_get_text_layer,
+            pdf::pdf_page_needs_ocr,
+            pdf::pdf_get_page_links,
+            pdf::pdf_open_external_uri,
             ocr::pdf_ocr_page_direct,
             export::pdf_export_annotated,
             ocr::pdf_ocr_region,
             ocr::ocr_diagnostics,
             pdf::pdf_search_document,
+            organize::pdf_organize_apply,
+            organize::pdf_split_by_ranges,
+            forms::pdf_get_page_form_fields,
+            forms::pdf_save_form_fields,
+            inspect::pdf_inspect_document,
             launch::pdf_take_launch_queue,
             launch::pdf_inspect_path,
             win_assoc::pdf_register_file_association,
@@ -97,8 +124,29 @@ pub fn run() {
             get_db_url,
         ])
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                single_instance::cleanup_endpoint_file();
+            if window.label() != "main" {
+                return;
+            }
+            let isolated_profile = get_db_url().is_some();
+            match event {
+                WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                    if !isolated_profile {
+                        window_state::capture_window_state(window);
+                    }
+                }
+                WindowEvent::CloseRequested { .. } => {
+                    if !isolated_profile {
+                        window_state::capture_window_state(window);
+                        window_state::persist_current_state(window.app_handle(), false);
+                    }
+                }
+                WindowEvent::Destroyed => {
+                    if !isolated_profile {
+                        window_state::persist_current_state(window.app_handle(), false);
+                    }
+                    single_instance::cleanup_endpoint_file();
+                }
+                _ => {}
             }
         })
         .setup(|app| {
@@ -142,10 +190,10 @@ pub fn run() {
             }
 
             if let Some(window) = app.get_webview_window("main") {
+                window_state::restore_main_window(&window, app.handle(), isolated_profile);
                 if let Some(icon) = app.default_window_icon() {
                     let _ = window.set_icon(icon.clone());
                 }
-                let _ = window.set_fullscreen(true);
 
                 #[cfg(target_os = "windows")]
                 {
