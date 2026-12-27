@@ -1,4 +1,5 @@
-# Free for public repositories. Produces an unsigned installer plus its SHA-256.
+# Free for public repositories. Produces unsigned Windows installers, SHA256SUMS.txt,
+# and auto-publishes GitHub Releases on v* tags.
 # Signing is optional and documented in docs/RELEASING.md.
 name: build
 
@@ -9,12 +10,17 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   verify:
     name: Verify
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: pnpm/action-setup@v4
         with:
@@ -56,6 +62,8 @@ jobs:
     if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - uses: pnpm/action-setup@v4
         with:
@@ -81,8 +89,16 @@ jobs:
       - name: Checksum
         shell: pwsh
         run: |
-          Get-FileHash src-tauri/target/release/bundle/nsis/*-setup.exe -Algorithm SHA256 |
-            Format-List | Tee-Object -FilePath checksum.txt
+          $files = @(
+            Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe
+            Get-ChildItem src-tauri/target/release/bundle/msi/*.msi
+          )
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($f.Name)"
+          }
+          [System.IO.File]::WriteAllText("SHA256SUMS.txt", ($lines -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+          Get-Content SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -90,5 +106,35 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*-setup.exe
             src-tauri/target/release/bundle/msi/*.msi
-            checksum.txt
+            SHA256SUMS.txt
           retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: AuraPDF ${{ github.ref_name }}
+          make_latest: "true"
+          files: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            SHA256SUMS.txt
+          body: |
+            **This build is not code-signed.** Windows may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** (one-time prompt).
+
+            Verify downloads against the attached `SHA256SUMS.txt`.
+
+            ### Highlights
+            - **Native Rust + PDFium Engine:** Virtualized continuous reading, directional idle prefetch, stale render cancellation, and focal pinch-to-zoom.
+            - **100% Local & Offline:** Bundled `Instrument Serif`, `Inter`, and `JetBrains Mono` fonts, strict CSP with zero external network calls, and local SQLite persistence.
+            - **Reader & Split View:** Multi-tab drag-to-reorder workspace, resizable side-by-side Split View with optional synchronized scrolling, clickable hyperlinks with `Alt+Left`/`Alt+Right` history, inline in-memory password unlock for encrypted PDFs, and interactive AcroForm filling/flattening.
+            - **Vector Annotations, Organizer & Print:** Chisel highlighter, Bézier ink, sticky notes, vector eraser, round-trip PDF export, visual Page Organizer (reorder/rotate/split/merge/extract), and live Print Preview.
+            - **Hybrid Local OCR:** Native Windows Media OCR corroborated with bundled Tesseract 5.
+            - **Library & Selection Mode:** Click-to-select mode with `Shift+Click` ranges, `Ctrl+A`, global `Ctrl+K` Search, and an elevated floating action dock.
+            - **Editorial Theme System:** Lagoon, Mirage, Twilight, and Garnet across Dark, True AMOLED, and Light modes, plus Original, Sepia, and Dark Page PDF paper surfaces.
+            - **Windows Integration:** Authenticated loopback single-instance tab handoff, native `ShellExecuteW` URI handling, aligned AUMID (`com.aurapdf.desktop`), and mixed-DPI multi-monitor window state persistence.
+
+            ### Known limitations
+            - Saving/exporting a filled form or annotated copy from a password-protected PDF writes an unencrypted copy via PDFium (keeping the original encrypted file untouched).
+            - Handwriting and mathematical formula OCR are not supported.
+            - Embedded signature inspection displays dictionary metadata only (no cryptographic X.509 verification).
