@@ -150,3 +150,8 @@ jobs:
             - Saving/exporting a filled form or annotated copy from a password-protected PDF writes an unencrypted copy via PDFium (keeping the original encrypted file untouched).
             - Handwriting and mathematical formula OCR are not supported.
             - Embedded signature inspection displays dictionary metadata only (no cryptographic X.509 verification).
+
+            ### Code signing policy
+            Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(onboarding pending; v1.0.0 releases are currently unsigned)*. See the full policy and team roles in [README.md](https://github.com/rayyyzer/vela-pdf#code-signing-policy).
+
+            This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.

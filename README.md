@@ -18,7 +18,8 @@
   <a href="#features">Features</a> •
   <a href="#shortcuts">Shortcuts</a> •
   <a href="#architecture">Architecture</a> •
-  <a href="#building-from-source">Build from Source</a>
+  <a href="#building-from-source">Build from Source</a> •
+  <a href="#code-signing-policy">Code signing policy</a>
 </p>
 
 ---
@@ -99,7 +100,7 @@ Download the **v1.0.0** installer for Windows 10/11 (64-bit) — or visit the [V
 Verify downloads against `SHA256SUMS.txt` attached to the [GitHub Release](https://github.com/rayyyzer/vela-pdf/releases/latest).
 
 > **Note on Windows SmartScreen**:  
-> Vela PDF is currently unsigned. If Windows shows *"Windows protected your PC"* on first launch, click **More info → Run anyway**.
+> Vela PDF v1.0.0 is currently unsigned. If Windows shows *"Windows protected your PC"* on first launch, click **More info → Run anyway**. See the [Code signing policy](#code-signing-policy) below.
 
 ---
 
@@ -184,6 +185,18 @@ pnpm tauri build        # Production installers
 ```
 
 Installers are written to `src-tauri/target/release/bundle/nsis/` and `src-tauri/target/release/bundle/msi/`.
+
+---
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(onboarding application pending; current `v1.0.0` binaries are unsigned — verify against `SHA256SUMS.txt`)*.
+
+- **Authors (Committers):** A R Muhammad Rayhan ([@rayyyzer](https://github.com/rayyyzer))
+- **Reviewers:** A R Muhammad Rayhan ([@rayyyzer](https://github.com/rayyyzer)) — reviews all pull requests from non-committers before merge.
+- **Approvers:** A R Muhammad Rayhan ([@rayyyzer](https://github.com/rayyyzer)) — manual approval is required for every release signing request.
+- **Build & Artifact Scope:** Official installers are built exclusively from this public repository via GitHub Actions (`.github/workflows/build.yml`). Bundled open-source runtimes (PDFium, Tesseract OCR, Leptonica, and MinGW libraries) are listed in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md).
+- **Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 ---
 
