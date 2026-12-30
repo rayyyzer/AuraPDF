@@ -32,10 +32,6 @@
   <sub>Split View (Single &rarr; Continuous), Local Hybrid OCR, instant <code>Ctrl+K</code> search, and AES-256 unlock &mdash; <a href="https://github.com/rayyyzer/vela-pdf/releases/tag/v1.0.0">watch the full 80s 1080p60 launch video on the v1.0.0 Release page</a>.</sub>
 </p>
 
-<p align="center">
-  <img src="./docs/images/dashboard-showcase.png" alt="Vela PDF Home Dashboard in Lagoon Dark theme" width="880" />
-</p>
-
 ## Why Vela PDF?
 
 Most PDF readers are either bloated subscription suites or sluggish browser wrappers that upload your files to someone else's server.
@@ -45,6 +41,10 @@ Most PDF readers are either bloated subscription suites or sluggish browser wrap
 - **Native PDFium + Rust**: Rendering, text extraction, full-text search, link parsing, form reading, and page manipulation run through Google's **PDFium** engine in Rust.
 - **Real PDF Output**: Annotations, ink strokes, highlights, and filled form fields write directly into portable PDF files that open cleanly in Acrobat, Edge, Preview, and Chrome.
 - **Single-Instance Windows Integration**: Opening PDFs from File Explorer hands them off to the running Vela PDF window as new tabs over authenticated loopback IPC.
+
+<p align="center">
+  <img src="./docs/images/dashboard-showcase.png" alt="Vela PDF Home Dashboard in Lagoon Dark theme" width="880" />
+</p>
 
 ---
 
