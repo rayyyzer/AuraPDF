@@ -27,6 +27,12 @@
 </div>
 
 <p align="center">
+  <img src="./docs/assets/vela-pdf-demo.gif" alt="Vela PDF v1.0 demo — Split View, Local Hybrid OCR, Ctrl+K Search, and AES-256 Unlock" width="880" />
+  <br />
+  <sub>Split View (Single &rarr; Continuous), Local Hybrid OCR, instant <code>Ctrl+K</code> search, and AES-256 unlock &mdash; <a href="https://github.com/rayyyzer/vela-pdf/releases/tag/v1.0.0">watch the full 80s 1080p60 launch video on the v1.0.0 Release page</a>.</sub>
+</p>
+
+<p align="center">
   <img src="./docs/images/dashboard-showcase.png" alt="Vela PDF Home Dashboard in Lagoon Dark theme" width="880" />
 </p>
 
@@ -45,26 +51,25 @@ Most PDF readers are either bloated subscription suites or sluggish browser wrap
 ## Features
 
 ### Reading, Navigation & Split View
-- **Decoupled Continuous Scrolling**: Virtualized page rendering keeps memory bounded across 300+ page documents, with directional idle prefetch and cancellation for fast scrubbing.
-- **Four Reading Layouts**: Single page, Two-page spread, Continuous, and Two-page continuous — plus focal pinch-to-zoom and `Ctrl + Wheel` zooming.
-- **Side-by-Side Split View**: Read two PDFs independently with a resizable divider, independent zoom, quick pane swap, and optional synchronized scrolling.
-- **Links, History & Password Unlock**: Clickable internal and validated external hyperlinks, per-document Back/Forward history (`Alt+Left` / `Alt+Right`), and inline in-memory unlock for encrypted PDFs (passwords are never logged or saved to SQLite).
+- **Distraction-Free Pro Reader (`F` / `F11`)**: Chrome melts away for focused reading, paired with **Original**, **Sepia**, and **Dark** page surfaces.
+- **True Side-by-Side Split View**: Open two different PDFs side by side with independent zoom, quick pane swap, optional synchronized scrolling, and per-pane `Single` &rarr; `Continuous` (`Ctrl+3`) scrolling.
+- **Drag-to-Reorder Tabs & Bookmarks**: Rearrange open documents directly in the tab strip, drop page bookmarks (`B`) with instant jump navigation, and browse via decoupled virtualized scrolling across 300+ page documents.
+- **Links, History & AES-256 Unlock**: Clickable internal and validated external hyperlinks, per-document Back/Forward history (`Alt+Left` / `Alt+Right`), and inline in-memory unlock for AES-256 encrypted PDFs (passwords are never logged or saved to SQLite).
 
 <p align="center">
   <img src="./docs/images/reader-showcase.png" alt="Vela PDF Reader with Pages thumbnail sidebar and floating controls" width="880" />
 </p>
 
 ### Library & Selection Mode
-- **Smart Collections**: Organize PDFs into folders, filter by Favorites or folder chips, sort by last opened, title, or true byte size, and run instant global search (`Ctrl + K`).
-- **Selection Mode**: Click a card's selection circle to enter Selection Mode — subsequent clicks toggle items directly, `Shift + Click` selects contiguous ranges, and `Ctrl + A` selects all visible documents.
-- **Floating Action Dock**: Batch Favorite/Unfavorite, Move to folder, Create Folder from Selection, or Delete from a single elevated bottom dock (`Esc` clears cleanly).
+- **Smart Folders & Favorites**: Organize PDFs into smart Folders, filter by Favorites or folder chips, sort by last opened, title, or true byte size, and run instant offline global search (`Ctrl + K`).
+- **Selection Mode & Floating Action Dock**: Click a card's selection circle to enter Selection Mode (`Shift + Click` for ranges, `Ctrl + A` for all visible docs), then batch Favorite/Unfavorite, Move, Create Folder from Selection, or Delete from the elevated bottom dock (`Esc` clears cleanly).
 
 <p align="center">
   <img src="./docs/images/library-showcase.png" alt="Vela PDF Library Grid with Selection Mode action dock" width="880" />
 </p>
 
 ### Vector Annotations & Print Preview
-- **Chisel Highlighter, Freehand Pen & Shapes**: Multiply-blended chisel highlights, smoothed Bézier ink, shapes, and draggable sticky notes with undo/redo and a vector eraser.
+- **Vector Highlights, Notes, Ink & Shapes**: Multiply-blended chisel highlights, smoothed Bézier ink, shapes, and draggable sticky notes with undo/redo and a vector eraser.
 - **Interactive AcroForms & Page Organizer**: Fill text, multiline, checkbox, radio, combo, and list fields with save/flatten copy options. Reorder, rotate, delete, insert, merge, extract, or split pages visually without overwriting the source PDF.
 - **Dedicated Print Engine**: Live sheet preview with page ranges (`1-5, 8, 11-13`), orientation options, and composited annotations sent straight to the Windows print spooler.
 
@@ -75,7 +80,7 @@ Most PDF readers are either bloated subscription suites or sluggish browser wrap
 </p>
 
 ### Hybrid Local OCR
-- Combines native **Windows Media OCR** with bundled **Tesseract 5 (Leptonica)** so scanned PDFs and image-only slides become selectable, searchable text without leaving your machine.
+- Combines native **Windows.Media.Ocr** with bundled **Tesseract 5 (Leptonica)** so scanned PDFs and image-only slides become selectable and searchable offline via instant `Ctrl + K` global search.
 
 ### Editorial Themes & Reading Surfaces
 Four color themes paired with **Dark**, **True AMOLED**, and **Light** modes — plus **Original**, **Sepia**, and **Dark Page** PDF paper surfaces:
@@ -99,8 +104,8 @@ Download the **v1.0.0** installer for Windows 10/11 (64-bit) — or visit the [V
 
 Verify downloads against `SHA256SUMS.txt` attached to the [GitHub Release](https://github.com/rayyyzer/vela-pdf/releases/latest).
 
-> **Note on Windows SmartScreen**:  
-> Vela PDF v1.0.0 is currently unsigned. If Windows shows *"Windows protected your PC"* on first launch, click **More info → Run anyway**. See the [Code signing policy](#code-signing-policy) below.
+> **Windows SmartScreen notice**:  
+> Vela PDF v1.0.0 is currently unsigned until code signing lands. On first launch, Windows may display *"Windows protected your PC"* — click **More info → Run anyway** to proceed. You can verify installer integrity against `SHA256SUMS.txt`, and review the [Code signing policy](#code-signing-policy) below.
 
 ---
 
